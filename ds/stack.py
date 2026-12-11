@@ -15,3 +15,4 @@ class Stack:
 
     def Peek(self):
         return self.stack.get_head()
+    

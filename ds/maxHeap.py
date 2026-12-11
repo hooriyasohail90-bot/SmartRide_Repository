@@ -76,7 +76,7 @@ class maxHeap:
 
     def increaseKey(self, vertex, newValue):
         index = self.findIndex(vertex)
-        if index == - 1:
+        if index is - 1:
             return "No vertex exist"
         elif self.heap[index][0] > newValue:
             return "The new distance is smaller than previous"

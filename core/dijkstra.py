@@ -55,10 +55,8 @@ def dijkstra(graph: Graph, start: str, end: str):
         path_stack.Push(curr)
         curr = parent[curr]
 
-    route = []
+    path = []
     while not path_stack.is_empty():
-        node_name = path_stack.Pop()
-        lat, lon = graph.nodes[node_name]
-        route.append({"name": node_name, "lat": lat, "lon": lon})
+        path.append(path_stack.Pop())
 
-    return dist[end], route
+    return dist[end], path

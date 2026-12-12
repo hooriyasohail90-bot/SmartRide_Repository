@@ -24,3 +24,40 @@ NODES = {
     "Dolmen Mall Lahore": (31.4665, 74.4358),
     "Kalma Chowk": (31.5036, 74.3315)
 }
+
+# Pairs of connected Lahore landmarks (undirected road network)
+EDGES = [
+    # North / Old Lahore / UET corridor
+    ("UET Lahore", "Lahore Junction Railway Station"),
+    ("UET Lahore", "Allama Iqbal International Airport"),
+    ("Lahore Junction Railway Station", "Badshahi Mosque"),
+    ("Lahore Junction Railway Station", "Lahore Fort"),
+    ("Lahore Junction Railway Station", "Anarkali Bazaar"),
+    ("Lahore Junction Railway Station", "Lahore Zoo"),
+    ("Badshahi Mosque", "Lahore Fort"),
+    ("Badshahi Mosque", "Minar-e-Pakistan"),
+    ("Badshahi Mosque", "Data Darbar"),
+    ("Data Darbar", "Anarkali Bazaar"),
+
+    # Central Lahore (Mall Road / Jail Road / Gulberg)
+    ("Anarkali Bazaar", "Lahore Zoo"),
+    ("Lahore Zoo", "Jilani Park (Race Course)"),
+    ("Jilani Park (Race Course)", "Gaddafi Stadium"),
+    ("Jilani Park (Race Course)", "Liberty Market"),
+    ("Liberty Market", "MM Alam Road"),
+    ("Liberty Market", "Gaddafi Stadium"),
+    ("Liberty Market", "Kalma Chowk"),
+    ("MM Alam Road", "Kalma Chowk"),
+    ("Gaddafi Stadium", "Kalma Chowk"),
+
+    # South / Canal / Ferozepur Road / DHA / Bahria
+    ("Kalma Chowk", "Punjab University (New Campus)"),
+    ("Kalma Chowk", "Packages Mall"),
+    ("Punjab University (New Campus)", "Emporium Mall"),
+    ("Emporium Mall", "Bahria Town (Grand Jamia Mosque)"),
+    ("Emporium Mall", "Packages Mall"),
+    ("Packages Mall", "DHA Phase 5 (Penta Square)"),
+    ("DHA Phase 5 (Penta Square)", "Dolmen Mall Lahore"),
+    ("DHA Phase 5 (Penta Square)", "Allama Iqbal International Airport"),
+    ("Dolmen Mall Lahore", "Allama Iqbal International Airport"),
+]

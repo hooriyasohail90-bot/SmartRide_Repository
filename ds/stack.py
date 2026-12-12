@@ -1,4 +1,4 @@
-from linkedlist import LinkedList
+from ds.linkedlist import LinkedList
 
 class Stack:
     def __init__(self):

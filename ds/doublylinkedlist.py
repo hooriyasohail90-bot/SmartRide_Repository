@@ -128,3 +128,12 @@ class DoublyLinkedList:
         Because we swapped the pointers during the loop, that node's prev actually points to its original next (which is None),
         and its next pointer is now pointing backwards to the rest of the list."""
         return self.head
+    
+# helper for frontend to get clean JSON list
+    def to_list(self):
+        result = []
+        temp = self.head
+        while temp is not None:
+            result.append(temp.data)
+            temp = temp.next
+        return result

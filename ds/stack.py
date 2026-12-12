@@ -1,4 +1,4 @@
-from linkedlist import LinkedList
+from ds.linkedlist import LinkedList
 
 class Stack:
     def __init__(self):
@@ -15,3 +15,4 @@ class Stack:
 
     def Peek(self):
         return self.stack.get_head()
+    

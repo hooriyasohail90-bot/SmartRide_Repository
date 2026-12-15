@@ -8,6 +8,20 @@ class Node:
 class DoublyLinkedList:
     def __init__(self):
         self.head: Node | None = None
+        
+    def __iter__(self):
+        current = self.head
+        while current is not None:
+            yield current.data
+            current = current.next
+            
+    def __contains__(self, x):  # search for data value x in the list
+        temp = self.head
+        while temp is not None:
+            if temp.data == x:
+                return True
+            temp = temp.next
+        return False
 
     def IsEmpty(self):
         if self.head is None:
@@ -55,14 +69,6 @@ class DoublyLinkedList:
 
         current.next = n
         return self.head
-
-    def findNode(self, x):  # search for data value x in the list
-        temp = self.head
-        while temp is not None:
-            if temp.data == x:
-                return True
-            temp = temp.next
-        return False
 
     def deleteFromStart(self):
         if self.IsEmpty():

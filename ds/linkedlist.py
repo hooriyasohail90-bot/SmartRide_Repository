@@ -6,6 +6,25 @@ class Node:
 class LinkedList:
     def __init__(self):
         self.head: Node | None = None  # type: Node | None
+        
+    # added dunder method for easy looping through for loops
+    def __iter__(self):
+        current = self.head
+        while current is not None:
+            yield current.data
+            current = current.next
+     
+    # replaced findNode(x) with dunder method so that Python 'in' keyword can be used to search aka if 'x' in ll       
+    def __contains__(self, x):  # search for data value x in the list
+        temp = self.head
+        while temp is not None:
+            if temp.data == x:
+                return True
+            temp = temp.next
+        return False   
+    
+    def __str__(self):
+        return " -> ".join(str(item) for item in self) + " -> None" 
 
     def is_empty(self):
         return self.head is None
@@ -55,3 +74,19 @@ class LinkedList:
             
         else:
             return self.delete_at_head()
+        
+    def delete_node(self, x) -> bool:
+        deleted = False
+        while self.head is not None and self.head.data == x:
+            self.head = self.head.next
+            deleted = True
+
+        # initialize to head because we have already checked head
+        current = self.head
+        while current is not None and current.next is not None:
+            if current.next.data == x:
+                current.next = current.next.next  # type: ignore
+                deleted = True
+            else:
+                current = current.next
+        return deleted

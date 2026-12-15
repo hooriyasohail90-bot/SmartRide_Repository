@@ -1,11 +1,12 @@
-class hashMap:
+from typing import Any
+class HashMap:
 
-    def __init__(self, size):
+    def __init__(self, size=16):
         self.size = size
-        self.hashTable = [None] * size
-
-    def hashFunction(self, requestId):
-        return requestId % self.size
+        self.hashTable: list[tuple[Any, Any] | int | None] = [None] * size
+        
+    def hashFunction(self, key):
+        return key % self.size
 
     def loadFactor(self):
         count = 0
@@ -16,8 +17,8 @@ class hashMap:
         factor = float(count) / self.size
         return factor
 
-    def linearProbing(self, requestId):
-        index = self.hashFunction(requestId)
+    def linearProbing(self, key):
+        index = self.hashFunction(key)
         i = 0
         while self.hashTable[index] is not None and self.hashTable[index] != -1 and i != self.size:
             index = (index + 1) % self.size
@@ -29,47 +30,54 @@ class hashMap:
         else:
             return None
 
-    def insert(self, request):
-        index = self.hashFunction(request[0])
-        if self.search(request[0]) is None:
+    def insert(self, key, value):
+        if self.search(key) is None:
             load = self.loadFactor()
             if load >= 0.7:
                 self.rehashTable()
-
+                
+            index = self.hashFunction(key)
             if self.hashTable[index] is None or self.hashTable[index] == -1:
-                self.hashTable[index] = request
+                self.hashTable[index] = (key, value)
             else:
-                index = self.linearProbing(request[0])
+                index = self.linearProbing(key)
                 if index is not None:
-                    self.hashTable[index] = request
+                    self.hashTable[index] = (key, value)
 
-    def search(self, requestId):
-        index = self.hashFunction(requestId)
+    def search(self, key):
+        index = self.hashFunction(key)
         i = 0
         while self.hashTable[index] is not None and i != self.size:
-            if self.hashTable[index] != -1:
-                if self.hashTable[index][0] == requestId:
-                    return index
+            if self.hashTable[index] != -1 and self.hashTable[index][0] == key:
+                    return self.hashTable[index][1]
             index = (index + 1) % self.size
             i += 1
 
         return None
 
-    def delete(self, requestId):
-        index = self.search(requestId)
-        if index is not None:
-            self.hashTable[index] = - 1
+    def delete(self, key):
+        index = self.hashFunction(key)
+        i = 0
+        while self.hashTable[index] is not None and i != self.size:
+            if self.hashTable[index] != -1 and self.hashTable[index][0] == key:
+                self.hashTable[index] = -1
+                return True
+            index = (index + 1) % self.size
+            i += 1
+        return False
 
     def rehashTable(self):
         oldHashTable = self.hashTable
         self.size *= 2
         self.hashTable = [None] * self.size
-        for request in oldHashTable:
-            if request is not None and request != -1:
-                index = self.hashFunction(request[0])
+        for slot in oldHashTable:
+            if slot is not None and slot != -1:
+                if isinstance(slot, tuple): # was giving type error hence needed to be added 
+                    key, value = slot
+                index = self.hashFunction(key)
                 if self.hashTable[index] is None or self.hashTable[index] == -1:
-                    self.hashTable[index] = request
+                    self.hashTable[index] = (key, value)
                 else:
-                    index = self.linearProbing(request[0])
+                    index = self.linearProbing(key)
                     if index is not None:
-                        self.hashTable[index] = request
+                        self.hashTable[index] = (key, value)

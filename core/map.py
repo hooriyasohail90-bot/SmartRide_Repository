@@ -2,7 +2,7 @@ import math
 from ds.graph import Graph
 from ds.doublylinkedlist import DoublyLinkedList
 from data.map_data import NODES, EDGES
-from dijkstra import dijkstra
+from core.dijkstra import dijkstra
 
 class Map:
     def __init__(self):
@@ -12,7 +12,7 @@ class Map:
 # haversine calculates distance around the sphere but real time distance needs to account for roads
 # usually haversince distance multiplied by a factor of 1.3 to 1.4 gives us a good rough estimate of km distance
     def load_from_map_data(self,road_factor: float = 1.25):
-        for name, (lat,lon) in NODES:
+        for name, (lat,lon) in NODES.items():
             # This follows the fuction call of add_node method where name acts like a node_id
             # and (lat,lon) act as data which was initially set as None as a default parameter
             

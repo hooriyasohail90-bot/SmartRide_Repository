@@ -143,3 +143,4 @@ class DoublyLinkedList:
             result.append(temp.data)
             temp = temp.next
         return result
+

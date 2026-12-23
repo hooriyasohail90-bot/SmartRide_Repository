@@ -55,10 +55,10 @@ class RideRequest:
     def __init__(
         self,
         request_id: int,
-        ride_id: int,
         rider: User,
         pickup: str,
-        dropoff: str,
+        dropoff: str,  
+        ride_id: int | None = None,     
         seats_needed: int = 1,
         fare: float = 0.0,
         status: str = "PENDING",
@@ -69,6 +69,7 @@ class RideRequest:
         self.rider_name = rider.name
         self.pickup = pickup
         self.dropoff = dropoff
+        self.rejectedRide_ids = []
         self.seats_needed = seats_needed
         self.fare = fare
         self.status = status
@@ -81,6 +82,7 @@ class RideRequest:
             "rider_name": self.rider_name,
             "pickup": self.pickup,
             "dropoff": self.dropoff,
+            "rejectedRide_ids":self.rejectedRide_ids,
             "seats_needed": self.seats_needed,
             "fare": self.fare,
             "status": self.status,

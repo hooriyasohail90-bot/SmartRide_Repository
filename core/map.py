@@ -8,6 +8,7 @@ class Map:
     def __init__(self):
         self.graph = Graph()
         self.load_from_map_data()
+        # self.route_cache ={}
 
 # haversine calculates distance around the sphere but real time distance needs to account for roads
 # usually haversince distance multiplied by a factor of 1.3 to 1.4 gives us a good rough estimate of km distance
@@ -55,6 +56,10 @@ class Map:
 # becuase we need the fronted to show those stops accurately but also because
 # that was not the duty of dijkstra - that is why we chose to add relavent data here instead of dijsktra dealing with it    
     def get_route(self, start: str, end: str):
+    #    routes = self.route_cache.items()
+    #    for key,value in routes:
+    #         if value == (start,end):
+    #             return key
         total_dist, path = dijkstra(self.graph, start, end)
         route = DoublyLinkedList()
         if total_dist is None:

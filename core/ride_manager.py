@@ -1,21 +1,30 @@
+from fastapi import requests
+from typing import Iterator
+
 from core.map import Map
 from core.models import User, DriverProfile, Ride, RideRequest
 from ds.hashMap import HashMap
 from ds.queue import Queue
 from ds.maxHeap import maxHeap
 from ds.doublylinkedlist import DoublyLinkedList
-     
+from core.greedy import greedy
+
+
 class RideManager:
+    FARE_PER_KM = 30  # Rs. 30 per kilometre
+    VEHICLE_CAPACITY = 4  # max capacity 4
+
     def __init__(self, map_service: Map | None = None, initial_capacity: int = 16):
         self.map = map_service if map_service is not None else Map()
         self.rides = HashMap(initial_capacity)
         self._next_ride_id = 1
         self._next_request_id = 1
+        self.pending_requests = Queue()
 
     def _get_ride(self, ride_id: int) -> Ride | None:
         return self.rides.search(ride_id)
 
-    def _iter_active_rides(self):
+    def _iter_active_rides(self) -> Iterator[Ride]:
         for slot in self.rides.hashTable:
             if isinstance(slot, tuple):
                 yield slot[1]
@@ -33,7 +42,8 @@ class RideManager:
         ride_id = self._next_ride_id
         ride = Ride(self.map, ride_id, driver, start, end, seats_available)
         if ride.total_dist_km is None:
-            raise ValueError(f"No valid route found between '{start}' and '{end}'.")
+            raise ValueError(
+                f"No valid route found between '{start}' and '{end}'.")
 
         self._next_ride_id += 1
         self.rides.insert(ride_id, ride)
@@ -42,36 +52,145 @@ class RideManager:
     def cancel_ride(self, ride_id: int) -> bool:
         return self.rides.delete(ride_id)
 
+    # ---  Rider Submits a Ride Request (FIFO Queue) ---
+
+    def submitRequest(self, rider, pickup, dropoff, seat_needed) -> RideRequest:
+        if (seat_needed <= 0):
+            raise ValueError("seat_needed must be at least 1.")
+        if (pickup == dropoff):
+            raise ValueError("pickup and dropoff locations must be different.")
+        if (self.map.graph.has_node(pickup) and self.map.graph.has_node(dropoff)):
+            if (self.map.get_route(pickup, dropoff)[0] is None):
+                raise ValueError(
+                    f"No valid route found between '{pickup}' and '{dropoff}'.")
+            request = RideRequest(self._next_request_id, rider, pickup,
+                                  dropoff, ride_id=None, seats_needed=seat_needed)
+            self.pending_requests.Enqueue(request)
+            self._next_request_id += 1
+            return request
+        else:
+            raise ValueError(
+                f"No valid route found between '{pickup}' and '{dropoff}'.")
+
+    # --- Group formation ---
+    def formGroup(self):
+        requests = []
+        groups_Formed = []
+        while not self.pending_requests.is_empty():
+            requests.append(self.pending_requests.Dequeue())
+
+        while requests:
+            (group, finalRoute, totalDistance, requests) = greedy(
+                requests, self.map, self.VEHICLE_CAPACITY)
+            if not group:
+                break
+
+            groupFormed = (group, finalRoute, totalDistance)
+            self.fareCalculate(group, totalDistance)
+            groups_Formed.append(groupFormed)
+
+        for request in requests:
+            self.pending_requests.Enqueue(request)
+
+        return groups_Formed
+
+    # --- Fare calculation
+
+    def fareCalculate(self, group: list[RideRequest], finalRouteDistance):
+
+        totalFare = finalRouteDistance * self.FARE_PER_KM
+        totalSeats = sum(request.seats_needed for request in group)
+        individualFare = totalFare / totalSeats
+
+        for request in group:
+            request.fare = individualFare * request.seats_needed
+
+
+    def rankGroupsByScore(self):  # ranks passenger groups.
+        groups = self.formGroup()
+        rankedGroups = []
+        scoreHeap = maxHeap()
+        for group, route, distance in groups:
+            occupiedSeats = sum(request.seats_needed for request in group)
+            U = float(occupiedSeats / self.VEHICLE_CAPACITY) * 100
+            D = (1 / float(1 + distance)) * 100
+            score = 0.7 * U + 0.3 * D
+            scoreHeap.insertInMaxHeap((score, group, route, distance))
+
+        while scoreHeap.heap:
+            # rankedGroup = tuple (score,group,route,distance)
+            rankedGroups.append(scoreHeap.extractMax())
+
+        return rankedGroups
+
+# groups sorted with score are matched to the ride requests 
+# checks the drive and group route and send to ride.requestList for acceptamce from driver 
+
+    def matchGroupWithRide(self):
+        matches = []
+        assignedRides = set()
+        groups = self.rankGroupsByScore()
+
+        for score,group,route,distance in groups:
+            if any(request.ride_id is not None for request in group):
+                continue
+            ride = self.find_rides(group,route,distance,assignedRides)
+            if ride is not None and ride.ride_id not in assignedRides :
+                for request in group:
+                    
+                    ride.request_list.insert_at_end(request)
+                    request.ride_id = ride.ride_id
+
+                matches.append((group,ride))
+                assignedRides.add(ride.ride_id)
+
+        return matches
+
     # --- 2. Rider Searches & Ranks Available Rides (Greedy + maxHeap) ---
-    """ Dear Amna,
-            You may implement you greedy algorithim in a separate file and call it here """
-    # def find_rides(self, pickup: str, dropoff: str, seats_needed: int = 1) -> list[dict]:
-    #     heap = maxHeap()
 
-    #     for ride in self._iter_active_rides():
-    #         if ride.status != "OPEN" or ride.seats_available < seats_needed:
-    #             continue
+    # finds suitable driver rides for a group.
+    def find_rides(self, group : list[RideRequest], group_route, distance,assignedride) -> Ride | None:
+        compatibleRide = maxHeap()
+        seatsRequiredforGroup = sum(request.seats_needed for request in group)
 
-    #         stops = [stop["name"] for stop in ride.route]
+        for ride in self._iter_active_rides():
 
-    #         if pickup in stops and dropoff in stops:
-    #             p_idx = stops.index(pickup)
-    #             d_idx = stops.index(dropoff)
-    #             if p_idx < d_idx:
-    #                 seat_fit = seats_needed / ride.seats_available
-    #                 score = round((seat_fit * 100) - ride.total_dist_km, 2)
-    #                 heap.insertInMaxHeap((score, ride.ride_id, ride))
+            if ride.ride_id in assignedride:
+                continue
+            isCompatible = True
+            if ride.status != "OPEN" or ride.seats_available < seatsRequiredforGroup:
+                continue
+            driverStops = [stop["name"] for stop in ride.route]
+            for request in group:  
+                if request.pickup not in driverStops or request.dropoff not in driverStops:
+                    isCompatible = False
+                if not isCompatible:
+                    break
+                pickupIndex = driverStops.index(request.pickup)
+                dropoffIndex =  driverStops.index(request.dropoff)
+                if pickupIndex >= dropoffIndex:
+                    isCompatible =False
+                if not isCompatible:
+                    break
 
-    #     ranked = []
-    #     while len(heap.heap) > 0:
-    #         score, _, ride = heap.extractMax()
-    #         result = ride.to_dict()
-    #         result["match_score"] = score
-    #         ranked.append(result)
+            if not isCompatible:
+                continue
 
-    #     return ranked
+            U = float(seatsRequiredforGroup / ride.seats_available) * 100
+            D = (1 / float(1 + abs(ride.total_dist_km - distance))) * 100
+            score = 0.7 * U + 0.3 * D
+
+            compatibleRide.insertInMaxHeap((score, ride))
+
+        if compatibleRide.heap:
+            score, bestRide = compatibleRide.extractMax()
+            return bestRide
+        
+        return None
 
     # --- 3. Rider Requests Ride & Driver Accepts Next FIFO Request ---
+
+# handles an individual passenger requesting an existing ride (request_ride).
 
     def request_ride(self, ride_id: int, rider: User, pickup: str, dropoff: str, seats_needed: int = 1) -> RideRequest:
         ride = self._get_ride(ride_id)
@@ -79,56 +198,201 @@ class RideManager:
             raise ValueError(f"Ride {ride_id} not found.")
         if ride.status != "OPEN":
             raise ValueError(f"Ride {ride_id} is not open for requests.")
+        if seats_needed <= 0:
+            raise ValueError("seats_needed must be at least 1.")
         if seats_needed > ride.seats_available:
             raise ValueError("Not enough seats available on this ride.")
-        
-        """ Dear Amna,
-        IF FARE CALCULATION FUNCTION WRITTEN CALCULATE HERE FOR RIDER AND ADD IN PARAMETERS BELOW """
+        if pickup == dropoff:
+            raise ValueError("Invalid Route")
+        driverStops = [stop["name"] for stop in ride.route]
+        if pickup not in driverStops or dropoff not in driverStops:
+             raise ValueError("your route does not align with ride route")
+        if driverStops.index(pickup) >= driverStops.index(dropoff):
+            raise ValueError("Pickup must come before dropoff.")
+            
+        req = RideRequest(self._next_request_id, ride_id,
+                          rider, pickup, dropoff, seats_needed)
 
-        req = RideRequest(self._next_request_id, ride_id, rider,pickup,dropoff,seats_needed)
         self._next_request_id += 1
         ride.request_list.insert_at_end(req)
         return req
 
+# handles group ride request
+    def requestGroupRide(self,ride_id :int, group: list[RideRequest]) -> list[RideRequest]:
+
+        ride = self._get_ride(ride_id)
+        if ride is None:
+            raise ValueError(f"Ride {ride_id} not found.")
+        if ride.status != "OPEN":
+            raise ValueError(f"Ride {ride_id} is not open for requests.")
+        if not group :
+            raise ValueError("Group member must be at least 1.")
+
+        seats = sum( passenger.seats_needed for  passenger in group)
+        if ride.seats_available < seats:
+             raise ValueError("Not enough seats available on this ride.")
+        if seats <= 0:
+            raise ValueError("seats_needed must be at least 1.")     
+        driverStops = [stop["name"] for stop in ride.route]
+        for passenger in group:
+            if passenger.pickup not in driverStops or passenger.dropoff not in driverStops:
+                    raise ValueError("your route does not align with ride route")            
+            if driverStops.index(passenger.pickup) >= driverStops.index(passenger.dropoff):
+                raise ValueError("Pickup must come before dropoff.")
+
+        for passenger in group:
+                if passenger.ride_id is not None:
+                    raise ValueError(f"Request {passenger.request_id} is already assigned to a ride." )
+
+        request_ids = [passenger.request_id for passenger in group]
+        if len(request_ids) != len(set(request_ids)):
+            raise ValueError("Duplicate requests found in group.")
+        
+        for passenger in group:
+            ride.request_list.insert_at_end(passenger)
+            passenger.ride_id = ride_id
+
+        return group
+    # def rematchRequest(self,rejectedRideIds:list,request_id :int):
+        
+        
+    # handles driver acceptance.
     def accept_request(self, ride_id: int, request_id: int) -> RideRequest:
         ride = self._get_ride(ride_id)
         if ride is None:
             raise ValueError(f"Ride {ride_id} not found.")
 
+        req = None
+        
         for r in ride.request_list:
             if r.request_id == request_id:
                 req = r
-        
-        if req is None:
-            raise ValueError(f"Pending request {request_id} not found on ride {ride_id}.")
 
+        if req is None:
+            raise ValueError(
+                f"Pending request {request_id} not found on ride {ride_id}.")
+
+        if req.status != "PENDING":
+            raise ValueError("Request is not pending.")
+        
         if req.seats_needed > ride.seats_available:
             req.status = "REJECTED_NO_SEATS"
-            raise ValueError("Not enough seats remaining to accept this request.")
-
+            raise ValueError(
+                "Not enough seats remaining to accept this request.")
+       
         req.status = "ACCEPTED"
         ride.seats_available -= req.seats_needed
         ride.passengers.append(req)
-        self._ensure_stops_in_route(ride.route, req.pickup, req.dropoff)
-
+        self.recalculate_fares(ride.ride_id)
         if ride.seats_available == 0:
             ride.status = "FULL"
+        return req
+
+    def acceptGroup(self,ride_id:int,group : list[RideRequest])-> list[RideRequest]:
+        ride = self._get_ride(ride_id)
+        if ride is None:
+             raise ValueError(f"Ride {ride_id} not found.")
+    
+        if not group:
+            raise ValueError("Group member must be at least 1.")
+
+        for passenger in group:
+            if passenger.status != "PENDING":
+                raise ValueError("Not all group requests are pending.")
+        
+        for passenger in group:
+            if passenger.ride_id != ride.ride_id:
+                raise ValueError("Not all passengers ride id same")
+
+        seats = sum( passenger.seats_needed for  passenger in group)
+        if ride.seats_available == 0:
+                    ride.status = "FULL"        
+        if ride.seats_available < seats:
+            raise ValueError("Not enough seats available on this ride.")
+        
+        for passenger in group:
+            passenger.status = "ACCEPTED"
+            ride.passengers.append(passenger)
+
+        self.recalculate_fares(ride_id)
+        ride.seats_available -= seats
+        return group
+
+
+    def rejectRequest(self,rideId: int,requestId:int):
+        ride = self._get_ride(rideId)
+        if ride is None:
+            raise ValueError(f"Ride {rideId} not found.")
+        req: RideRequest = None
+
+        for r in ride.request_list:
+            if r.request_id == requestId:
+              req = r
+        if req is None:
+                raise ValueError(
+                    f"Pending request {requestId} not found on ride {rideId}.")
+
+       
+        if req.status == "PENDING":
+            ride.request_list.delete_node(req)
+            req.ride_id = None
+        else:
+           raise ValueError("Request is not pending.")
 
         return req
+
+    def rejectGroupRequest(self,rideId: int,group:list[RideRequest]):
+        ride = self._get_ride(rideId)
+        if ride is None:
+            raise ValueError(f"Ride {rideId} not found.")
+        if not group:
+            raise ValueError("Group cannot be empty.")
+        for passenger in group:
+            if passenger.ride_id != rideId:
+                raise ValueError("Passenger does not belong to this ride.")
+
+            if passenger.status != "PENDING":
+                raise ValueError("All group requests must be pending.")
+
+        for passenger in group:
+            passenger.status == "PENDING"
+            ride.request_list.delete_node(passenger)
+            passenger.ride_id = None
+
+        
+
+
+
+
+
+    # if new passenger added recalculte fare
+    def recalculate_fares(self, rideId):
+        ride = self._get_ride(rideId)
+        if ride is None:
+            raise ValueError(f"Ride {rideId} not found.")
+        passengers: list[RideRequest] = ride.passengers
+
+        if not passengers:
+            return
+        self.fareCalculate(passengers,ride.total_dist_km)
+
+
 
     def _ensure_stops_in_route(self, route_dll: DoublyLinkedList, pickup: str, dropoff: str):
         existing_names = [stop["name"] for stop in route_dll]
 
         if pickup not in existing_names and pickup in self.map.graph.nodes:
-            coords = self.map.graph.get_node_data(pickup) 
+            coords = self.map.graph.get_node_data(pickup)
             if coords is not None:
                 lat, lon = coords
             route_dll.insertNode(1, {"name": pickup, "lat": lat, "lon": lon})
             existing_names.insert(1, pickup)
 
         if dropoff not in existing_names and dropoff in self.map.graph.nodes:
-            coords = self.map.graph.get_node_data(dropoff) 
+            coords = self.map.graph.get_node_data(dropoff)
             if coords is not None:
                 lat, lon = coords
-            p_idx = existing_names.index(pickup) if pickup in existing_names else 0
-            route_dll.insertNode(p_idx + 1, {"name": dropoff, "lat": lat, "lon": lon})
+            p_idx = existing_names.index(
+                pickup) if pickup in existing_names else 0
+            route_dll.insertNode(
+                p_idx + 1, {"name": dropoff, "lat": lat, "lon": lon})

@@ -9,7 +9,7 @@ class HashMap:
         self.slots = 0
 
     def hashFunction(self, key):
-        return key % self.size
+        return hash(key) % self.size
 
     def loadFactor(self, slots: int):
         factor = float(slots) / self.size

@@ -1,6 +1,5 @@
 from fastapi import requests
 from typing import Iterator
-
 from core.map import Map
 from core.models import User, DriverProfile, Ride, RideRequest
 from ds.hashMap import HashMap
@@ -48,12 +47,11 @@ class RideManager:
         self._next_ride_id += 1
         self.rides.insert(ride_id, ride)
         return ride
-
+ # -- Rider cancels a ride ----
     def cancel_ride(self, ride_id: int,requestId:int) -> bool:
         ride = self._get_ride(ride_id)
         if ride is None :
-            return False
-           
+            return False           
         for req in ride.request_list:
             if req.request_id == requestId:
                 ride.request_list.delete_node(req)
@@ -72,7 +70,7 @@ class RideManager:
                 return True
         return False 
     
-
+ # -- Ride completed 
     def completedRide(self,ride_id):
         ride = self._get_ride(ride_id)
         if ride is None or ride.status != "IN_PROGRESS":
@@ -84,7 +82,7 @@ class RideManager:
             ride.request_list.delete_at_head()
         return True
 
-
+ # -- A ride started
     def startRide(self,ride_id:int):
         ride = self._get_ride(ride_id)
         if ride is None:
@@ -92,12 +90,10 @@ class RideManager:
         if ride.status not in ("OPEN", "FULL"):
              raise ValueError("Ride is not available to start.")
         if not ride.passengers :
-            raise ValueError("Atleast one passenger needed for ride")
+            raise ValueError("Atleast one request  needed for ride")
         ride.status ="IN_PROGRESS"
 
         return ride
-
-
 
     # ---  Rider Submits a Ride Request (FIFO Queue) ---
 
@@ -121,32 +117,28 @@ class RideManager:
             raise ValueError(
                 f"No valid route found between '{pickup}' and '{dropoff}'.")
 
-    # --- Group formation ---
+    # --- Group formation using greedy algorithm and fare is calculated for formed group ---
     def formGroup(self):
         requests = []
         groups_Formed = []
         while not self.pending_requests.is_empty():
             requests.append(self.pending_requests.Dequeue())
-
         while requests:
             (group, finalRoute, totalDistance, requests) = greedy(
                 requests, self.map, self.VEHICLE_CAPACITY)
             if not group:
                 break
-
             groupFormed = (group, finalRoute, totalDistance)
             self.fareCalculate(group, totalDistance)
             groups_Formed.append(groupFormed)
 
         for request in requests:
             self.pending_requests.Enqueue(request)
-
         return groups_Formed
 
     # --- Fare calculation
 
     def fareCalculate(self, group: list[RideRequest], finalRouteDistance):
-
         totalFare = finalRouteDistance * self.FARE_PER_KM
         totalSeats = sum(request.seats_needed for request in group)
         individualFare = totalFare / totalSeats
@@ -154,7 +146,7 @@ class RideManager:
         for request in group:
             request.fare = individualFare * request.seats_needed
 
-    def rankGroupsByScore(self):  # ranks passenger groups.
+    def rankGroupsByScore(self):  # ranks request  groups from hiher to lower score
         groups = self.formGroup()
         rankedGroups = []
         scoreHeap = maxHeap()
@@ -168,7 +160,6 @@ class RideManager:
         while scoreHeap.heap:
             # rankedGroup = tuple (score,group,route,distance)
             rankedGroups.append(scoreHeap.extractMax())
-
         return rankedGroups
 
 # groups sorted with score are matched to the ride requests
@@ -192,8 +183,8 @@ class RideManager:
                 matches.append((group, ride))
                 assignedRides.add(ride.ride_id)
             else:
-                for passenger in group:
-                    self.pending_requests.Enqueue(passenger)
+                for request in group:
+                    self.pending_requests.Enqueue(request)
 
         return matches
 
@@ -241,7 +232,7 @@ class RideManager:
 
     # --- 3. Rider Requests Ride & Driver Accepts Next FIFO Request ---
 
-# handles an individual passenger requesting an existing ride (request_ride).
+# handles an individual request  requesting an existing ride (request_ride).
 
     def request_ride(self, ride_id: int, rider: User, pickup: str, dropoff: str, seats_needed: int = 1) -> RideRequest:
         ride = self._get_ride(ride_id)
@@ -278,33 +269,34 @@ class RideManager:
         if not group:
             raise ValueError("Group member must be at least 1.")
 
-        seats = sum(passenger.seats_needed for passenger in group)
+        seats = sum(request .seats_needed for request in group)
         if ride.seats_available < seats:
             raise ValueError("Not enough seats available on this ride.")
         if seats <= 0:
             raise ValueError("seats_needed must be at least 1.")
         driverStops = [stop["name"] for stop in ride.route]
-        for passenger in group:
-            if passenger.pickup not in driverStops or passenger.dropoff not in driverStops:
+        for request in group:
+            if request .pickup not in driverStops or request .dropoff not in driverStops:
                 raise ValueError("your route does not align with ride route")
-            if driverStops.index(passenger.pickup) >= driverStops.index(passenger.dropoff):
+            if driverStops.index(request .pickup) >= driverStops.index(request .dropoff):
                 raise ValueError("Pickup must come before dropoff.")
 
-        for passenger in group:
-            if passenger.ride_id is not None:
+        for request in group:
+            if request .ride_id is not None:
                 raise ValueError(
-                    f"Request {passenger.request_id} is already assigned to a ride.")
+                    f"Request {request .request_id} is already assigned to a ride.")
 
-        request_ids = [passenger.request_id for passenger in group]
+        request_ids = [request .request_id for request in group]
         if len(request_ids) != len(set(request_ids)):
             raise ValueError("Duplicate requests found in group.")
 
-        for passenger in group:
-            ride.request_list.insert_at_end(passenger)
-            passenger.ride_id = ride_id
+        for request in group:
+            ride.request_list.insert_at_end(request )
+            request .ride_id = ride_id
 
         return group
 
+# When a driver rejects a request then the request is sent to other drivers
     def rematchRequest(self, request: RideRequest):
         for ride in self._iter_active_rides():
             if ride.ride_id in request.rejectedRide_ids:
@@ -327,13 +319,12 @@ class RideManager:
              self.pending_requests.Enqueue(request)
        
         return request
-
+# When a driver rejects a group then the request is sent to other drivers
     def rematchGroup(self, group: list[RideRequest]):
-        seats = sum(passenger.seats_needed for passenger in group)
-        
-        if all(passenger.ride_id is None for passenger in group):
+        seats = sum(request .seats_needed for request in group)
+        if all(request .ride_id is None for request in group):
             for ride in self._iter_active_rides():
-                countPassengers = 0
+                countRequest = 0
                 if ride.seats_available < seats:
                     continue
                 if ride.seats_available <= 0:
@@ -341,27 +332,27 @@ class RideManager:
                 if ride.status != "OPEN":
                     continue  
                 driverStops = [stop["name"] for stop in ride.route]
-                for passenger in group:
-                    if ride.ride_id in passenger.rejectedRide_ids:
+                for request in group:
+                    if ride.ride_id in request .rejectedRide_ids:
                         break
-                    if passenger.pickup not in driverStops or passenger.dropoff not in driverStops:
+                    if request .pickup not in driverStops or request .dropoff not in driverStops:
                         break
-                    if driverStops.index(passenger.pickup) >= driverStops.index(passenger.dropoff):
+                    if driverStops.index(request .pickup) >= driverStops.index(request .dropoff):
                         break
-                    countPassengers += 1
+                    countRequest += 1
 
-                if  countPassengers == len(group):
-                    for passenger in group:
-                        passenger.ride_id = ride.ride_id
-                        ride.request_list.insert_at_end(passenger)
+                if  countRequest == len(group):
+                    for request in group:
+                        request.ride_id = ride.ride_id
+                        ride.request_list.insert_at_end(request )
                     break
-            if any(passenger.ride_id is None for passenger in group):
-                for passenger in group:
-                            self.pending_requests.Enqueue(passenger)
+            if any(request .ride_id is None for request in group):
+                for request in group:
+                            self.pending_requests.Enqueue(request )
         
         return group
 
-    # handles driver acceptance.
+    # handles driver acceptance for rider.
 
     def accept_request(self, ride_id: int, request_id: int) -> RideRequest:
         ride = self._get_ride(ride_id)
@@ -392,32 +383,34 @@ class RideManager:
             ride.status = "FULL"
         return req
 
+    # handles driver acceptance for group.
     def acceptGroup(self, ride_id: int, group: list[RideRequest]) -> list[RideRequest]:
         ride = self._get_ride(ride_id)
         if ride is None:
             raise ValueError(f"Ride {ride_id} not found.")
         if not group:
             raise ValueError("Group member must be at least 1.")
-        for passenger in group:
-            if passenger.status != "PENDING":
+        for request in group:
+            if request .status != "PENDING":
                 raise ValueError("Not all group requests are pending.")
                 
-        for passenger in group:
-            if passenger.ride_id != ride.ride_id:
-                raise ValueError("Not all passengers ride id same")
-        seats = sum(passenger.seats_needed for passenger in group)
+        for request in group:
+            if request .ride_id != ride.ride_id:
+                raise ValueError("Not all request s ride id same")
+        seats = sum(request .seats_needed for request in group)
         if ride.seats_available < seats:
             raise ValueError("Not enough seats available on this ride.")
-        for passenger in group:
-            passenger.status = "ACCEPTED"
-            ride.passengers.append(passenger)
-            ride.request_list.delete_node(passenger)
+        for request in group:
+            request .status = "ACCEPTED"
+            ride.passengers.append(request )
+            ride.request_list.delete_node(request )
         self.recalculate_fares(ride_id)
         ride.seats_available -= seats
         if ride.seats_available == 0:
             ride.status = "FULL"
         return group
 
+# driver rejects a request
     def rejectRequest(self, rideId: int, requestId: int):
         ride = self._get_ride(rideId)
         if ride is None:
@@ -443,57 +436,58 @@ class RideManager:
 
         return req
 
+# driver rejects a group request
     def rejectGroupRequest(self, rideId: int, group: list[RideRequest]):
         ride = self._get_ride(rideId)
         if ride is None:
             raise ValueError(f"Ride {rideId} not found.")
         if not group:
             raise ValueError("Group cannot be empty.")
-        for passenger in group:
-            if passenger.ride_id != rideId:
-                raise ValueError("Passenger does not belong to this ride.")
+        for request in group:
+            if request .ride_id != rideId:
+                raise ValueError("request does not belong to this ride.")
 
-            if passenger.status != "PENDING":
+            if request .status != "PENDING":
                 raise ValueError("All group requests must be pending.")
 
-        for passenger in group:
-            if passenger in ride.request_list:
-                ride.request_list.delete_node(passenger)
-                passenger.ride_id = None
+        for request in group:
+            if request in ride.request_list:
+                ride.request_list.delete_node(request )
+                request .ride_id = None
 
-            if rideId not in passenger.rejectedRide_ids:
-                passenger.rejectedRide_ids.append(rideId)
+            if rideId not in request .rejectedRide_ids:
+                request .rejectedRide_ids.append(rideId)
 
         self.rematchGroup(group)
         return group
 
-    # if new passenger added recalculte fare
+    # if new request  added recalculte fare
 
     def recalculate_fares(self, rideId):
         ride = self._get_ride(rideId)
         if ride is None:
             raise ValueError(f"Ride {rideId} not found.")
-        passengers: list[RideRequest] = ride.passengers
+        requests: list[RideRequest] = ride.requests
 
-        if not passengers:
+        if not requests:
             return
-        self.fareCalculate(passengers, ride.total_dist_km)
+        self.fareCalculate(requests, ride.total_dist_km)        
 
-    def _ensure_stops_in_route(self, route_dll: DoublyLinkedList, pickup: str, dropoff: str):
-        existing_names = [stop["name"] for stop in route_dll]
+    # def _ensure_stops_in_route(self, route_dll: DoublyLinkedList, pickup: str, dropoff: str):
+    #     existing_names = [stop["name"] for stop in route_dll]
 
-        if pickup not in existing_names and pickup in self.map.graph.nodes:
-            coords = self.map.graph.get_node_data(pickup)
-            if coords is not None:
-                lat, lon = coords
-            route_dll.insertNode(1, {"name": pickup, "lat": lat, "lon": lon})
-            existing_names.insert(1, pickup)
+    #     if pickup not in existing_names and pickup in self.map.graph.nodes:
+    #         coords = self.map.graph.get_node_data(pickup)
+    #         if coords is not None:
+    #             lat, lon = coords
+    #         route_dll.insertNode(1, {"name": pickup, "lat": lat, "lon": lon})
+    #         existing_names.insert(1, pickup)
 
-        if dropoff not in existing_names and dropoff in self.map.graph.nodes:
-            coords = self.map.graph.get_node_data(dropoff)
-            if coords is not None:
-                lat, lon = coords
-            p_idx = existing_names.index(
-                pickup) if pickup in existing_names else 0
-            route_dll.insertNode(
-                p_idx + 1, {"name": dropoff, "lat": lat, "lon": lon})
+    #     if dropoff not in existing_names and dropoff in self.map.graph.nodes:
+    #         coords = self.map.graph.get_node_data(dropoff)
+    #         if coords is not None:
+    #             lat, lon = coords
+    #         p_idx = existing_names.index(
+    #             pickup) if pickup in existing_names else 0
+    #         route_dll.insertNode(
+    #             p_idx + 1, {"name": dropoff, "lat": lat, "lon": lon})

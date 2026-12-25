@@ -23,10 +23,12 @@ class RideManager:
     def _get_ride(self, ride_id: int) -> Ride | None:
         return self.rides.search(ride_id)
 
-    def _iter_active_rides(self) -> Iterator[Ride]:
+    def _iter_active_rides(self) :
+        rides = []
         for slot in self.rides.hashTable:
             if isinstance(slot, tuple):
-                yield slot[1]
+                rides.append(slot[1])
+        return rides
 
     # --- 1. Driver Posts a Ride ---
 
@@ -225,7 +227,7 @@ class RideManager:
             compatibleRide.insertInMaxHeap((score, ride))
 
         if compatibleRide.heap:
-            score, bestRide = compatibleRide.extractMax()
+            score, bestRide = compatibleRide.extractMax() # type: ignore
             return bestRide
 
         return None
@@ -251,8 +253,9 @@ class RideManager:
             raise ValueError("your route does not align with ride route")
         if driverStops.index(pickup) >= driverStops.index(dropoff):
             raise ValueError("Pickup must come before dropoff.")
-
-        req = RideRequest(self._next_request_id,rider, pickup, dropoff,ride_id, seats_needed)
+            
+        req = RideRequest(self._next_request_id,
+                          rider, pickup, dropoff, ride_id, seats_needed)
 
         self._next_request_id += 1
         ride.request_list.insert_at_end(req)
@@ -415,7 +418,7 @@ class RideManager:
         ride = self._get_ride(rideId)
         if ride is None:
             raise ValueError(f"Ride {rideId} not found.")
-        req: RideRequest = None
+        req: RideRequest = None # type: ignore
 
         for r in ride.request_list:
             if r.request_id == requestId:
@@ -454,6 +457,11 @@ class RideManager:
             if request in ride.request_list:
                 ride.request_list.delete_node(request )
                 request .ride_id = None
+                
+        for passenger in group:
+            passenger.status == "PENDING" # type: ignore
+            ride.request_list.delete_node(passenger)
+            passenger.ride_id = None
 
             if rideId not in request .rejectedRide_ids:
                 request .rejectedRide_ids.append(rideId)

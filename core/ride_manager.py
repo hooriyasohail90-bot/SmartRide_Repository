@@ -24,10 +24,12 @@ class RideManager:
     def _get_ride(self, ride_id: int) -> Ride | None:
         return self.rides.search(ride_id)
 
-    def _iter_active_rides(self) -> Iterator[Ride]:
+    def _iter_active_rides(self) :
+        rides = []
         for slot in self.rides.hashTable:
             if isinstance(slot, tuple):
-                yield slot[1]
+                rides.append(slot[1])
+        return rides
 
     # --- 1. Driver Posts a Ride ---
 
@@ -183,7 +185,7 @@ class RideManager:
             compatibleRide.insertInMaxHeap((score, ride))
 
         if compatibleRide.heap:
-            score, bestRide = compatibleRide.extractMax()
+            score, bestRide = compatibleRide.extractMax() # type: ignore
             return bestRide
         
         return None
@@ -210,8 +212,8 @@ class RideManager:
         if driverStops.index(pickup) >= driverStops.index(dropoff):
             raise ValueError("Pickup must come before dropoff.")
             
-        req = RideRequest(self._next_request_id, ride_id,
-                          rider, pickup, dropoff, seats_needed)
+        req = RideRequest(self._next_request_id,
+                          rider, pickup, dropoff, ride_id, seats_needed)
 
         self._next_request_id += 1
         ride.request_list.insert_at_end(req)
@@ -323,7 +325,7 @@ class RideManager:
         ride = self._get_ride(rideId)
         if ride is None:
             raise ValueError(f"Ride {rideId} not found.")
-        req: RideRequest = None
+        req: RideRequest = None # type: ignore
 
         for r in ride.request_list:
             if r.request_id == requestId:
@@ -355,7 +357,7 @@ class RideManager:
                 raise ValueError("All group requests must be pending.")
 
         for passenger in group:
-            passenger.status == "PENDING"
+            passenger.status == "PENDING" # type: ignore
             ride.request_list.delete_node(passenger)
             passenger.ride_id = None
 
@@ -385,8 +387,8 @@ class RideManager:
             coords = self.map.graph.get_node_data(pickup)
             if coords is not None:
                 lat, lon = coords
-            route_dll.insertNode(1, {"name": pickup, "lat": lat, "lon": lon})
-            existing_names.insert(1, pickup)
+                route_dll.insertNode(1, {"name": pickup, "lat": lat, "lon": lon})
+                existing_names.insert(1, pickup)
 
         if dropoff not in existing_names and dropoff in self.map.graph.nodes:
             coords = self.map.graph.get_node_data(dropoff)

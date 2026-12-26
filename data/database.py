@@ -837,7 +837,12 @@ class SmartRideDatabase:
                 "ride_status": ride_row["status"],
                 "not_accepted_request_ids": not_accepted_ids,
             }
-
+    def update_request_fares(self, fares: dict[int, float]) -> None:
+        with self.transaction() as cur:
+            cur.executemany(
+                "UPDATE ride_requests SET fare = ? WHERE request_id = ?;",
+                [(fare, request_id) for request_id, fare in fares.items()],
+            )
     def reject_request(self, ride_id: int, request_id: int) -> None:
         """Explicitly reject a PENDING request (sets status = 'REJECTED')."""
         with self.transaction() as cur:
@@ -1010,14 +1015,14 @@ class SmartRideDatabase:
                     continue
 
                 req = RideRequest(
-                    r["request_id"],
-                    r["ride_id"],
-                    rider,
-                    r["pickup"],
-                    r["dropoff"],
-                    r["seats_needed"],
-                    r["fare"],
-                    r["status"],
+                    request_id=r["request_id"],
+                    rider=rider,
+                    pickup=r["pickup"],
+                    dropoff=r["dropoff"],
+                    ride_id=r["ride_id"],
+                    seats_needed=r["seats_needed"],
+                    fare=r["fare"],
+                    status=r["status"],
                 )
                 if r["status"] == "PENDING":
                     ride.request_list.insert_at_end(req)

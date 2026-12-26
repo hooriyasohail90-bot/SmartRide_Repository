@@ -1,5 +1,3 @@
-from fastapi import requests
-from typing import Iterator
 from core.map import Map
 from core.models import User, DriverProfile, Ride, RideRequest
 from ds.hashMap import HashMap
@@ -32,70 +30,32 @@ class RideManager:
 
     # --- 1. Driver Posts a Ride ---
 
-    def make_ride(self, driver: User, start: str, end: str, seats_available: int) -> Ride:
+    def make_ride(self, driver: User, start: str, end: str, seats_available: int, ride_id: int | None = None) -> Ride:
         if not isinstance(driver.driver_profile, DriverProfile):
             raise ValueError("Driver Profile is not set.")
         if seats_available <= 0:
             raise ValueError("seats_available must be at least 1.")
         if seats_available > driver.driver_profile.capacity:
             raise ValueError("seats_available exceeds vehicle capacity.")
-
-        ride_id = self._next_ride_id
+        if ride_id is None:
+            ride_id = self._next_ride_id
         ride = Ride(self.map, ride_id, driver, start, end, seats_available)
         if ride.total_dist_km is None:
             raise ValueError(
                 f"No valid route found between '{start}' and '{end}'.")
 
-        self._next_ride_id += 1
+        self._next_ride_id = max(self._next_ride_id, ride_id + 1)
         self.rides.insert(ride_id, ride)
         return ride
- # -- Rider cancels a ride ----
-    def cancel_ride(self, ride_id: int,requestId:int) -> bool:
-        ride = self._get_ride(ride_id)
-        if ride is None :
-            return False           
-        for req in ride.request_list:
-            if req.request_id == requestId:
-                ride.request_list.delete_node(req)
-                req.ride_id = None
-                req.status = "CANCELLED"                
-                return True
-
-        for request in ride.passengers:
-            if request.request_id == requestId:
-                ride.passengers.remove(request)
-                ride.seats_available += request.seats_needed
-                req.ride_id = None              
-                request.status = "CANCELLED"
-                self.recalculate_fares(ride_id)
-                
-                return True
-        return False 
     
- # -- Ride completed 
-    def completedRide(self,ride_id):
+    def cancel_ride(self, ride_id: int) -> bool:
+        ''' Does not deal with fare recacaluation yet'''
         ride = self._get_ride(ride_id)
-        if ride is None or ride.status != "IN_PROGRESS":
+        if ride is None or ride.status != "OPEN":
             return False
-        ride.status ="COMPLETED"
-        ride.passengers.clear()
-        while not ride.request_list.is_empty():
-            self.pending_requests.Enqueue(ride.request_list.get_head())
-            ride.request_list.delete_at_head()
+        ride.status = "CLOSED"
+        self._drop_unfit_requests(ride)
         return True
-
- # -- A ride started
-    def startRide(self,ride_id:int):
-        ride = self._get_ride(ride_id)
-        if ride is None:
-            raise ValueError(f"Ride {ride_id} not found.")
-        if ride.status not in ("OPEN", "FULL"):
-             raise ValueError("Ride is not available to start.")
-        if not ride.passengers :
-            raise ValueError("Atleast one request  needed for ride")
-        ride.status ="IN_PROGRESS"
-
-        return ride
 
     # ---  Rider Submits a Ride Request (FIFO Queue) ---
 
@@ -139,14 +99,25 @@ class RideManager:
         return groups_Formed
 
     # --- Fare calculation
-
-    def fareCalculate(self, group: list[RideRequest], finalRouteDistance):
-        totalFare = finalRouteDistance * self.FARE_PER_KM
-        totalSeats = sum(request.seats_needed for request in group)
-        individualFare = totalFare / totalSeats
-
+    # first block of code unfairly split the bill, new changes calculate fare according to the distance of each passenger
+    def fareCalculate(self, group: list[RideRequest], route):
+        stops = [stop["name"] for stop in route]
         for request in group:
-            request.fare = individualFare * request.seats_needed
+            request.fare = 0.0
+
+        for i in range(len(stops) - 1):
+            legDistance, _ = self.map.get_route(stops[i], stops[i + 1])
+            onboard = []
+            for request in group:
+                if stops.index(request.pickup) <= i < stops.index(request.dropoff):
+                    onboard.append(request)
+            if not onboard:
+                continue
+            seats = sum(request.seats_needed for request in onboard)
+            if legDistance is not None:
+                farePerSeat = legDistance * self.FARE_PER_KM / seats
+            for request in onboard:
+                request.fare += farePerSeat * request.seats_needed
 
     def rankGroupsByScore(self):  # ranks request  groups from hiher to lower score
         groups = self.formGroup()
@@ -231,12 +202,10 @@ class RideManager:
             return bestRide
 
         return None
+    
+# handles an individual passenger requesting an existing ride (request_ride).
 
-    # --- 3. Rider Requests Ride & Driver Accepts Next FIFO Request ---
-
-# handles an individual request  requesting an existing ride (request_ride).
-
-    def request_ride(self, ride_id: int, rider: User, pickup: str, dropoff: str, seats_needed: int = 1) -> RideRequest:
+    def request_ride(self, ride_id: int, rider: User, pickup: str, dropoff: str, seats_needed: int = 1, request_id: int | None = None) -> RideRequest:
         ride = self._get_ride(ride_id)
         if ride is None:
             raise ValueError(f"Ride {ride_id} not found.")
@@ -253,11 +222,11 @@ class RideManager:
             raise ValueError("your route does not align with ride route")
         if driverStops.index(pickup) >= driverStops.index(dropoff):
             raise ValueError("Pickup must come before dropoff.")
-            
-        req = RideRequest(self._next_request_id,
-                          rider, pickup, dropoff, ride_id, seats_needed)
-
-        self._next_request_id += 1
+        self._cannot_join(ride, rider.user_id)
+        if request_id is None:
+            request_id = self._next_request_id
+        req = RideRequest(request_id, rider, pickup, dropoff, ride_id, seats_needed)
+        self._next_request_id = max(self._next_request_id, request_id + 1)
         ride.request_list.insert_at_end(req)
         return req
 
@@ -373,17 +342,16 @@ class RideManager:
             raise ValueError("Request is not pending.")
 
         if req.seats_needed > ride.seats_available:
-            req.status = "REJECTED_NO_SEATS"
-            raise ValueError(
-                "Not enough seats remaining to accept this request.")
+            raise ValueError("Not enough seats remaining to accept this request.")
 
+    # removing accepted requests from list
         req.status = "ACCEPTED"
         ride.seats_available -= req.seats_needed
+        ride.request_list.delete_node(req)
         ride.passengers.append(req)
         ride.request_list.delete_node(req)
         self.recalculate_fares(ride.ride_id)
-        if ride.seats_available == 0:
-            ride.status = "FULL"
+        self._drop_unfit_requests(ride)
         return req
 
     # handles driver acceptance for group.
@@ -403,14 +371,18 @@ class RideManager:
         seats = sum(request .seats_needed for request in group)
         if ride.seats_available < seats:
             raise ValueError("Not enough seats available on this ride.")
-        for request in group:
-            request .status = "ACCEPTED"
-            ride.passengers.append(request )
-            ride.request_list.delete_node(request )
-        self.recalculate_fares(ride_id)
+        
+        for passenger in group:
+            passenger.status = "ACCEPTED"
+            # remove accepted passengers from requests lists
+            ride.request_list.delete_node(passenger)
+            ride.passengers.append(passenger)
+            
+        # deduct seats before recalculating fare
         ride.seats_available -= seats
-        if ride.seats_available == 0:
-            ride.status = "FULL"
+        self.recalculate_fares(ride_id)
+        self._drop_unfit_requests(ride)
+        
         return group
 
 # driver rejects a request
@@ -430,6 +402,7 @@ class RideManager:
         if req.status == "PENDING":
             ride.request_list.delete_node(req)
             req.ride_id = None
+            req.status = "REJECTED"
         else:
             raise ValueError("Request is not pending.")
 
@@ -452,14 +425,9 @@ class RideManager:
 
             if request .status != "PENDING":
                 raise ValueError("All group requests must be pending.")
-
-        for request in group:
-            if request in ride.request_list:
-                ride.request_list.delete_node(request )
-                request .ride_id = None
-                
+            
         for passenger in group:
-            passenger.status == "PENDING" # type: ignore
+            passenger.status = "REJECTED" # type: ignore
             ride.request_list.delete_node(passenger)
             passenger.ride_id = None
 
@@ -479,23 +447,44 @@ class RideManager:
 
         if not requests:
             return
-        self.fareCalculate(requests, ride.total_dist_km)        
+        self.fareCalculate(passengers, ride.route)
 
-    # def _ensure_stops_in_route(self, route_dll: DoublyLinkedList, pickup: str, dropoff: str):
-    #     existing_names = [stop["name"] for stop in route_dll]
+    def _ensure_stops_in_route(self, route_dll: DoublyLinkedList, pickup: str, dropoff: str):
+        existing_names = [stop["name"] for stop in route_dll]
 
-    #     if pickup not in existing_names and pickup in self.map.graph.nodes:
-    #         coords = self.map.graph.get_node_data(pickup)
-    #         if coords is not None:
-    #             lat, lon = coords
-    #         route_dll.insertNode(1, {"name": pickup, "lat": lat, "lon": lon})
-    #         existing_names.insert(1, pickup)
+        if pickup not in existing_names and pickup in self.map.graph.nodes:
+            coords = self.map.graph.get_node_data(pickup)
+            if coords is not None:
+                lat, lon = coords
+                route_dll.insertNode(1, {"name": pickup, "lat": lat, "lon": lon})
+                existing_names.insert(1, pickup)
 
-    #     if dropoff not in existing_names and dropoff in self.map.graph.nodes:
-    #         coords = self.map.graph.get_node_data(dropoff)
-    #         if coords is not None:
-    #             lat, lon = coords
-    #         p_idx = existing_names.index(
-    #             pickup) if pickup in existing_names else 0
-    #         route_dll.insertNode(
-    #             p_idx + 1, {"name": dropoff, "lat": lat, "lon": lon})
+        if dropoff not in existing_names and dropoff in self.map.graph.nodes:
+            coords = self.map.graph.get_node_data(dropoff)
+            if coords is not None:
+                lat, lon = coords
+            p_idx = existing_names.index(
+                pickup) if pickup in existing_names else 0
+            route_dll.insertNode(
+                p_idx + 1, {"name": dropoff, "lat": lat, "lon": lon})
+            
+# --- Removes Requests from a Ride based on criterias like if ride is full or closed. ---
+    def _drop_unfit_requests(self, ride: Ride):
+        if ride.seats_available == 0:
+            ride.status = "CLOSED"
+        for r in list(ride.request_list):
+            if ride.status == "CLOSED" or r.seats_needed > ride.seats_available:
+                r.status = "NOT_ACCEPTED"
+                ride.request_list.delete_node(r)
+
+# --- Prevents driver to join ride as passenger, duplicate requests and passengers to send another request ---
+    def _cannot_join(self, ride: Ride, rider_id: int) -> bool:
+        if ride.driver.user_id == rider_id:
+            raise ValueError("Driver cannot request ride.")
+        for r in ride.request_list:
+            if r.rider_id == rider_id:
+                raise ValueError("Already requested ride.")
+        for r in ride.passengers:
+            if r.rider_id == rider_id:
+                raise ValueError("Already a passenger of this ride.")
+        return False

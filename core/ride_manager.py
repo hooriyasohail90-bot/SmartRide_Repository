@@ -57,6 +57,51 @@ class RideManager:
         self._drop_unfit_requests(ride)
         return True
 
+# -- A ride started
+    def startRide(self, ride_id: int) -> Ride:
+        ride = self._get_ride(ride_id)
+        if ride is None:
+            raise ValueError(f"Ride {ride_id} not found.")
+        isFull = ride.status == "CLOSED" and ride.seats_available == 0
+        if ride.status != "OPEN" and not isFull:
+            raise ValueError("Ride is not available to start.")
+        if not ride.passengers:
+            raise ValueError("At least one passenger is needed to start.")
+        ride.status = "IN_PROGRESS"
+        self._drop_unfit_requests(ride)
+        return ride
+
+# -- Ride completed
+    def completedRide(self, ride_id: int) -> bool:
+        ride = self._get_ride(ride_id)
+        if ride is None or ride.status != "IN_PROGRESS":
+            return False
+        ride.status = "COMPLETED"
+        return True
+
+# -- Rider cancels their own request (cancel_ride cancels the whole ride)
+    def cancel_request(self, ride_id: int, request_id: int) -> bool:
+        ride = self._get_ride(ride_id)
+        if ride is None or ride.status not in ("OPEN", "CLOSED"):
+            return False
+        for request in ride.request_list:
+            if request.request_id == request_id:
+                ride.request_list.delete_node(request)
+                request.status = "CANCELLED"
+                return True
+        for request in ride.passengers:
+            if request.request_id == request_id:
+                isFull = ride.seats_available == 0
+                ride.passengers.remove(request)
+                ride.seats_available += request.seats_needed
+                request.status = "CANCELLED"
+                request.fare = 0.0
+                if isFull:
+                    ride.status = "OPEN"
+                self.recalculate_fares(ride_id)
+                return True
+        return False
+
     # ---  Rider Submits a Ride Request (FIFO Queue) ---
 
     def submitRequest(self, rider, pickup, dropoff, seat_needed) -> RideRequest:
@@ -91,7 +136,7 @@ class RideManager:
             if not group:
                 break
             groupFormed = (group, finalRoute, totalDistance)
-            self.fareCalculate(group, totalDistance)
+            self.fareCalculate(group, finalRoute)
             groups_Formed.append(groupFormed)
 
         for request in requests:
@@ -111,11 +156,10 @@ class RideManager:
             for request in group:
                 if stops.index(request.pickup) <= i < stops.index(request.dropoff):
                     onboard.append(request)
-            if not onboard:
+            if not onboard or legDistance is None:
                 continue
             seats = sum(request.seats_needed for request in onboard)
-            if legDistance is not None:
-                farePerSeat = legDistance * self.FARE_PER_KM / seats
+            farePerSeat = legDistance * self.FARE_PER_KM / seats
             for request in onboard:
                 request.fare += farePerSeat * request.seats_needed
 
@@ -171,6 +215,8 @@ class RideManager:
         for ride in self._iter_active_rides():
 
             if ride.ride_id in assignedride:
+                continue
+            if any(request.rider_id == ride.driver.user_id for request in group):
                 continue
             isCompatible = True
             if ride.status != "OPEN" or ride.seats_available < seatsRequiredforGroup:
@@ -270,6 +316,7 @@ class RideManager:
 
 # When a driver rejects a request then the request is sent to other drivers
     def rematchRequest(self, request: RideRequest):
+        request.status = "PENDING"
         for ride in self._iter_active_rides():
             if ride.ride_id in request.rejectedRide_ids:
                 continue
@@ -293,6 +340,8 @@ class RideManager:
         return request
 # When a driver rejects a group then the request is sent to other drivers
     def rematchGroup(self, group: list[RideRequest]):
+        for request in group:
+            request.status = "PENDING"
         seats = sum(request .seats_needed for request in group)
         if all(request .ride_id is None for request in group):
             for ride in self._iter_active_rides():
@@ -431,8 +480,8 @@ class RideManager:
             ride.request_list.delete_node(passenger)
             passenger.ride_id = None
 
-            if rideId not in request .rejectedRide_ids:
-                request .rejectedRide_ids.append(rideId)
+            if rideId not in passenger.rejectedRide_ids:
+                passenger.rejectedRide_ids.append(rideId)
 
         self.rematchGroup(group)
         return group
@@ -443,11 +492,11 @@ class RideManager:
         ride = self._get_ride(rideId)
         if ride is None:
             raise ValueError(f"Ride {rideId} not found.")
-        requests: list[RideRequest] = ride.requests
+        requests: list[RideRequest] = ride.passengers
 
         if not requests:
             return
-        self.fareCalculate(passengers, ride.route)
+        self.fareCalculate(requests, ride.route)
 
     def _ensure_stops_in_route(self, route_dll: DoublyLinkedList, pickup: str, dropoff: str):
         existing_names = [stop["name"] for stop in route_dll]
@@ -463,17 +512,17 @@ class RideManager:
             coords = self.map.graph.get_node_data(dropoff)
             if coords is not None:
                 lat, lon = coords
-            p_idx = existing_names.index(
-                pickup) if pickup in existing_names else 0
-            route_dll.insertNode(
-                p_idx + 1, {"name": dropoff, "lat": lat, "lon": lon})
+                p_idx = existing_names.index(
+                    pickup) if pickup in existing_names else 0
+                route_dll.insertNode(
+                    p_idx + 1, {"name": dropoff, "lat": lat, "lon": lon})
             
 # --- Removes Requests from a Ride based on criterias like if ride is full or closed. ---
     def _drop_unfit_requests(self, ride: Ride):
-        if ride.seats_available == 0:
+        if ride.status == "OPEN" and ride.seats_available == 0:
             ride.status = "CLOSED"
         for r in list(ride.request_list):
-            if ride.status == "CLOSED" or r.seats_needed > ride.seats_available:
+            if ride.status != "OPEN" or r.seats_needed > ride.seats_available:
                 r.status = "NOT_ACCEPTED"
                 ride.request_list.delete_node(r)
 

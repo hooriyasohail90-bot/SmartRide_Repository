@@ -143,4 +143,9 @@ class DoublyLinkedList:
             result.append(temp.data)
             temp = temp.next
         return result
-
+    # another helper
+    def copy(self):
+            newList = DoublyLinkedList()
+            for data in self:
+                newList.insertAtEnd(data)
+            return newList

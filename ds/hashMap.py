@@ -48,8 +48,9 @@ class HashMap:
         index = self.hashFunction(key)
         i = 0
         while self.hashTable[index] is not None and i != self.size:
-            if self.hashTable[index] != -1 and self.hashTable[index][0] == key:
-                return self.hashTable[index][1]
+            slot = self.hashTable[index]
+            if isinstance(slot, tuple) and slot[0] == key:
+                return slot[1]
             index = (index + 1) % self.size
             i += 1
 
@@ -59,7 +60,8 @@ class HashMap:
         index = self.hashFunction(key)
         i = 0
         while self.hashTable[index] is not None and i != self.size:
-            if self.hashTable[index] != -1 and self.hashTable[index][0] == key:
+            slot = self.hashTable[index]
+            if isinstance(slot, tuple) and slot[0] == key:
                 self.hashTable[index] = -1
                 self.slots -=1
                 return True

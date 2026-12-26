@@ -33,8 +33,8 @@ from ds.doublylinkedlist import DoublyLinkedList
 
 DEFAULT_DB_PATH = Path(__file__).resolve().parent / "smartride.db"
 
-VALID_RIDE_STATUSES = ("OPEN", "CLOSED")
-VALID_REQUEST_STATUSES = ("PENDING", "ACCEPTED", "NOT_ACCEPTED", "REJECTED")
+VALID_RIDE_STATUSES = ("OPEN", "CLOSED", "IN_PROGRESS", "COMPLETED")
+VALID_REQUEST_STATUSES = ("PENDING", "ACCEPTED", "NOT_ACCEPTED", "REJECTED", "CANCELLED")
 
 CNIC_RE = re.compile(r"^[1-9][0-9]{4}-[0-9]{7}-[0-9]$")
 PHONE_LOCAL_RE = re.compile(r"^03[0-9]{9}$")
@@ -119,7 +119,7 @@ CREATE TABLE IF NOT EXISTS rides (
     seats_available INTEGER NOT NULL
         CHECK (seats_available >= 0 AND seats_available <= seats_offered),
     status          TEXT    NOT NULL DEFAULT 'OPEN'
-        CHECK (status IN ('OPEN', 'CLOSED')),
+        CHECK (status IN ('OPEN', 'CLOSED', 'IN_PROGRESS', 'COMPLETED')),
     created_at      TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
         CHECK (
             length(created_at) = 20
@@ -131,7 +131,7 @@ CREATE TABLE IF NOT EXISTS rides (
             AND updated_at GLOB '[0-9][0-9][0-9][0-9]-[0-1][0-9]-[0-3][0-9]T[0-2][0-9]:[0-5][0-9]:[0-5][0-9]Z'
         ),
     CHECK (start_node != end_node),
-    CHECK (seats_available > 0 OR status = 'CLOSED'),
+    CHECK (seats_available > 0 OR status != 'OPEN'),
     FOREIGN KEY (driver_id)  REFERENCES driver_profiles(user_id)
         ON DELETE RESTRICT ON UPDATE CASCADE,
     FOREIGN KEY (start_node) REFERENCES locations(name)
@@ -162,7 +162,7 @@ CREATE TABLE IF NOT EXISTS ride_requests (
     fare         REAL    NOT NULL DEFAULT 0.0
         CHECK (fare >= 0.0 AND fare <= 1000000.0),
     status       TEXT    NOT NULL DEFAULT 'PENDING'
-        CHECK (status IN ('PENDING', 'ACCEPTED', 'NOT_ACCEPTED', 'REJECTED')),
+        CHECK (status IN ('PENDING', 'ACCEPTED', 'NOT_ACCEPTED', 'REJECTED', 'CANCELLED')),
     created_at   TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
         CHECK (
             length(created_at) = 20
@@ -291,9 +291,15 @@ BEGIN
        OR NEW.start_node != OLD.start_node
        OR NEW.end_node != OLD.end_node;
 
-    SELECT RAISE(ABORT, 'A CLOSED ride cannot be reopened')
-    WHERE OLD.status = 'CLOSED' AND NEW.status = 'OPEN';
-
+    SELECT RAISE(ABORT, 'Illegal ride status change')
+    WHERE NEW.status != OLD.status
+    AND NOT (
+          (OLD.status = 'OPEN' AND NEW.status IN ('CLOSED', 'IN_PROGRESS'))
+          OR (OLD.status = 'CLOSED' AND OLD.seats_available = 0
+              AND NEW.status IN ('OPEN', 'IN_PROGRESS'))
+          OR (OLD.status = 'IN_PROGRESS' AND NEW.status = 'COMPLETED')
+    );
+    
     SELECT RAISE(ABORT, 'seats_offered exceeds driver vehicle capacity')
     WHERE NEW.seats_offered > (
         SELECT capacity
@@ -325,7 +331,7 @@ END;
 -- When a ride transitions OPEN -> CLOSED, any remaining PENDING requests become NOT_ACCEPTED
 CREATE TRIGGER IF NOT EXISTS trg_rides_after_close
 AFTER UPDATE OF status ON rides
-WHEN OLD.status = 'OPEN' AND NEW.status = 'CLOSED'
+WHEN OLD.status = 'OPEN' AND NEW.status != 'OPEN'
 BEGIN
     UPDATE ride_requests
        SET status = 'NOT_ACCEPTED',
@@ -367,7 +373,12 @@ BEGIN
        OR NEW.dropoff != OLD.dropoff;
 
     SELECT RAISE(ABORT, 'Cannot change status of a finalized request')
-    WHERE OLD.status != 'PENDING' AND NEW.status != OLD.status;
+    WHERE OLD.status != 'PENDING' AND NEW.status != OLD.status
+    AND NOT (OLD.status = 'ACCEPTED' AND NEW.status = 'CANCELLED');
+
+    SELECT RAISE(ABORT, 'Cannot cancel after the ride has started')
+    WHERE NEW.status = 'CANCELLED'
+      AND (SELECT status FROM rides WHERE ride_id = NEW.ride_id) IN ('IN_PROGRESS', 'COMPLETED');
 
     SELECT RAISE(ABORT, 'Cannot accept request on a CLOSED ride')
     WHERE OLD.status = 'PENDING'
@@ -414,7 +425,18 @@ BEGIN
        AND status = 'PENDING'
        AND seats_needed > (SELECT seats_available FROM rides WHERE ride_id = NEW.ride_id);
 END;
-
+CREATE TRIGGER IF NOT EXISTS trg_ride_requests_after_cancel
+AFTER UPDATE OF status ON ride_requests
+WHEN OLD.status = 'ACCEPTED' AND NEW.status = 'CANCELLED'
+BEGIN
+    UPDATE rides
+       SET seats_available = seats_available + NEW.seats_needed,
+           status = CASE
+                              WHEN status = 'CLOSED' AND seats_available = 0 THEN 'OPEN'
+               ELSE status
+           END
+     WHERE ride_id = NEW.ride_id;
+END;
 -- =========================================================================
 -- 4. VIEWS (Clean read models for FastAPI / reporting / debugging)
 -- =========================================================================
@@ -837,12 +859,14 @@ class SmartRideDatabase:
                 "ride_status": ride_row["status"],
                 "not_accepted_request_ids": not_accepted_ids,
             }
+    
     def update_request_fares(self, fares: dict[int, float]) -> None:
         with self.transaction() as cur:
             cur.executemany(
                 "UPDATE ride_requests SET fare = ? WHERE request_id = ?;",
                 [(fare, request_id) for request_id, fare in fares.items()],
             )
+    
     def reject_request(self, ride_id: int, request_id: int) -> None:
         """Explicitly reject a PENDING request (sets status = 'REJECTED')."""
         with self.transaction() as cur:
@@ -885,6 +909,43 @@ class SmartRideDatabase:
 
             cur.execute("UPDATE rides SET status = 'CLOSED' WHERE ride_id = ?;", (ride_id,))
             return pending_ids
+
+    def start_ride(self, ride_id: int) -> None:
+        with self.transaction() as cur:
+            row = cur.execute(
+                "SELECT COUNT(*) AS total FROM ride_requests WHERE ride_id = ? AND status = 'ACCEPTED';",
+                (ride_id,),
+            ).fetchone()
+            if row["total"] == 0:
+                raise ValueError("At least one passenger is needed to start.")
+            cur.execute(
+                "UPDATE rides SET status = 'IN_PROGRESS' WHERE ride_id = ? AND status IN ('OPEN', 'CLOSED');",
+                (ride_id,),
+            )
+            if cur.rowcount != 1:
+                raise ValueError(f"Ride {ride_id} is not available to start.")
+
+    def complete_ride(self, ride_id: int) -> None:
+        with self.transaction() as cur:
+            cur.execute(
+                "UPDATE rides SET status = 'COMPLETED' WHERE ride_id = ? AND status = 'IN_PROGRESS';",
+                (ride_id,),
+            )
+            if cur.rowcount != 1:
+                raise ValueError(f"Ride {ride_id} is not in progress.")
+
+    def cancel_request(self, ride_id: int, request_id: int) -> None:
+        with self.transaction() as cur:
+            cur.execute(
+                """
+                UPDATE ride_requests
+                   SET status = 'CANCELLED', fare = 0.0
+                 WHERE request_id = ? AND ride_id = ? AND status IN ('PENDING', 'ACCEPTED');
+                """,
+                (request_id, ride_id),
+            )
+            if cur.rowcount != 1:
+                raise ValueError(f"Active request {request_id} not found on ride {ride_id}.")
 
     # --- Queries ---
 

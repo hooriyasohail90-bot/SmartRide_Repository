@@ -6,9 +6,11 @@ class UserManager:
         self.users = HashMap(initial_capacity)
         self._next_user_id = 1
 
-    def register_user(self, cnic, name: str, phone: str) -> User:
-        user = User(self._next_user_id, cnic, name, phone)
-        self._next_user_id += 1
+    def register_user(self, cnic, name: str, phone: str, user_id: int | None = None) -> User:
+        if user_id is None:
+            user_id = self._next_user_id
+        user = User(user_id, cnic, name, phone)
+        self._next_user_id = max(self._next_user_id, user_id + 1)
         self.users.insert(user.user_id, user)
         return user
 

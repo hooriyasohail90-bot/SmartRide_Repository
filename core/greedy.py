@@ -17,7 +17,7 @@ def greedy(requests: list[RideRequest], mapService: Map, vehicleCapacity: int) -
     totalDistance = 0.0
     initialRequest = None
     initialDistance = 0.0
-    initialRoute = []
+    initialRoute: DoublyLinkedList | None = None
 
     # get the request that has valid route as initial request to compare with the other reuquests in the temporary list
     for request in requests:
@@ -39,7 +39,8 @@ def greedy(requests: list[RideRequest], mapService: Map, vehicleCapacity: int) -
     # removed from list to remove duplicate of request in making of group
     requests.remove(initialRequest)
     seats_needed = initialRequest.seats_needed
-    listOfnodes = initialRoute.to_list()
+    if initialRoute is not None:
+        listOfnodes = initialRoute.to_list()
     totalDistance += initialDistance
 
     # add requests into group until seats are filled

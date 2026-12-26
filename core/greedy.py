@@ -103,7 +103,7 @@ def greedy(requests: list[RideRequest], mapService: Map, vehicleCapacity: int) -
                         proposedDistance = 0.0
                         isValid = True
                         for l in range(len(dropoffAddedRoute) - 1):
-                            vertexDistance, _ = mapService.get_route(
+                            vertexDistance, _= mapService.get_route(
                                 dropoffAddedRoute[l]["name"], dropoffAddedRoute[l + 1]["name"])
                             if vertexDistance is None:
                                 isValid = False

@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#c4f53a">
+  <title>SmartRide</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="vendor/leaflet.css">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="phone" id="phone">
+  <div id="map" aria-label="Map of Lahore"></div>
+
+  <!-- 1. Login and sign up -->
+  <section class="screen see-map" id="screen-login" hidden>
+    <div class="brand">
+      <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M10 36c0-10 28-8 28-20" /><circle cx="10" cy="37" r="5" /><circle cx="38" cy="12" r="5" /></svg>
+      <h1>SmartRide</h1>
+    </div>
+    <div class="sheet">
+      <form id="login-form">
+        <label>CNIC <input name="cnic" class="cnic" required placeholder="35202-1234567-1" inputmode="numeric" autocomplete="username"></label>
+        <label>Password <input name="password" type="password" required autocomplete="current-password"></label>
+        <button class="main">Log in</button>
+      </form>
+      <div id="demo-box" hidden>
+        <p>Demo accounts: tap one to fill the form</p>
+        <div id="demo-accounts"></div>
+      </div>
+      <button type="button" class="quiet" data-go="signup">Create an account</button>
+    </div>
+  </section>
+
+  <section class="screen" id="screen-signup" hidden>
+    <header><button type="button" class="round" data-go="login" aria-label="Back"></button><h2>Create an account</h2></header>
+    <form id="signup-form">
+      <label>Full name <input name="name" required minlength="2" maxlength="100" autocomplete="name"></label>
+      <label>CNIC <input name="cnic" class="cnic" required placeholder="35202-1234567-1" inputmode="numeric" autocomplete="username"></label>
+      <label>Mobile number <input name="phone" type="tel" required placeholder="0300 1234567" autocomplete="tel"></label>
+      <label>Password <input name="password" type="password" required minlength="8" maxlength="100" placeholder="At least 8 characters" autocomplete="new-password"></label>
+      <button class="main">Save</button>
+    </form>
+  </section>
+
+  <!-- 2. Driver profile -->
+  <section class="screen" id="screen-driver" hidden>
+    <header><button type="button" class="round" data-go="home" aria-label="Back"></button><h2>Driver profile</h2></header>
+    <div id="driver-card"></div>
+    <form id="driver-form">
+      <p>Add your car to offer rides. Riders see the car and plate, not your license number.</p>
+      <label>License number <input name="license_no" required minlength="4" maxlength="30" autocomplete="off"></label>
+      <label>Car <input name="vehicle" required minlength="2" maxlength="80" placeholder="Toyota Corolla" autocomplete="off"></label>
+      <label>Number plate <input name="license_plate" required minlength="3" maxlength="20" placeholder="LEA-1234" autocomplete="off"></label>
+      <div class="field"><span>Passenger seats</span><div class="stepper" data-value="4" data-max="20"></div></div>
+      <button class="main">Save</button>
+      <button type="button" class="quiet" data-go="home" id="skip-driver">Skip, I only need rides</button>
+    </form>
+  </section>
+
+  <!-- 3. Home: search and map. Also shows the trip while one is active. -->
+  <section class="screen see-map" id="screen-home" hidden>
+    <div class="top-bar">
+      <button type="button" class="round menu" data-open-menu aria-label="Menu"></button>
+      <button type="button" class="search" id="search-bar" data-go="find"><span>Where to?</span><b>Find a ride</b></button>
+    </div>
+    <div class="sheet" id="sheet"></div>
+  </section>
+
+  <!-- 4. Find a ride: the map shows the route as soon as both places are chosen -->
+  <section class="screen see-map" id="screen-find" hidden>
+    <div class="top-bar"><button type="button" class="round" data-go="home" aria-label="Back"></button></div>
+    <form id="find-form" class="sheet">
+      <h2>Find a ride</h2>
+      <div class="route-fields">
+        <button type="button" class="place" data-place="pickup"></button>
+        <button type="button" class="place" data-place="dropoff"></button>
+        <button type="button" class="swap" data-swap="pickup" aria-label="Swap pickup and dropoff"></button>
+      </div>
+      <div class="field"><span>Seats needed</span><div class="stepper" data-value="1" data-max="4"></div></div>
+      <div class="facts" hidden></div>
+      <button class="main">Find</button>
+    </form>
+  </section>
+
+  <!-- 5. Rides that match -->
+  <section class="screen" id="screen-rides" hidden>
+    <header><button type="button" class="round" data-go="find" aria-label="Back"></button><h2>Rides</h2></header>
+    <div id="rides-list" class="list"></div>
+  </section>
+
+  <!-- 6. Make a ride (drivers only) -->
+  <section class="screen see-map" id="screen-post" hidden>
+    <div class="top-bar"><button type="button" class="round" data-go="home" aria-label="Back"></button></div>
+    <form id="post-form" class="sheet">
+      <h2>Make a ride</h2>
+      <div class="route-fields">
+        <button type="button" class="place" data-place="start"></button>
+        <button type="button" class="place" data-place="end"></button>
+        <button type="button" class="swap" data-swap="start" aria-label="Swap start and end"></button>
+      </div>
+      <div class="field"><span>Seats available</span><div class="stepper" data-value="3" data-max="4" id="post-seats"></div></div>
+      <div class="facts" hidden></div>
+      <button class="main">Post</button>
+    </form>
+  </section>
+
+  <!-- 7. Requests on the driver's ride -->
+  <section class="screen" id="screen-requests" hidden>
+    <header><button type="button" class="round menu" data-open-menu aria-label="Menu"></button><h2>Requests</h2></header>
+    <div id="requests-body" class="list"></div>
+    <div id="requests-foot" class="foot"></div>
+  </section>
+
+  <!-- 8. My trips -->
+  <section class="screen" id="screen-trips" hidden>
+    <header><button type="button" class="round" data-go="home" aria-label="Back"></button><h2>My trips</h2></header>
+    <div id="trips-body" class="list"></div>
+  </section>
+
+  <!-- Place picker -->
+  <section class="screen" id="picker" role="dialog" aria-labelledby="picker-title" hidden>
+    <header><button type="button" class="round" id="close-picker" aria-label="Back"></button><h2 id="picker-title"></h2></header>
+    <input id="picker-search" type="search" placeholder="Search places" aria-label="Search places" autocomplete="off">
+    <div id="picker-list" class="places"></div>
+  </section>
+
+  <!-- Side menu -->
+  <div id="menu" hidden>
+    <button type="button" class="shade" id="close-menu" aria-label="Close menu"></button>
+    <nav aria-label="Menu">
+      <div id="menu-user"></div>
+      <button type="button" data-go="home"><svg class="icon"><use href="vendor/icons.svg#house" /></svg>Home</button>
+      <button type="button" data-go="trips"><svg class="icon"><use href="vendor/icons.svg#history" /></svg>My trips</button>
+      <button type="button" data-go="driver" id="menu-driver"></button>
+      <button type="button" id="log-out"><svg class="icon"><use href="vendor/icons.svg#log-out" /></svg>Log out</button>
+    </nav>
+  </div>
+
+  <div id="message" role="status" hidden></div>
+</div>
+
+<script src="vendor/leaflet.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

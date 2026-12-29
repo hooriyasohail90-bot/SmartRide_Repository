@@ -63,7 +63,7 @@ CREATE TABLE IF NOT EXISTS users (
         ),
     name       TEXT    NOT NULL
         CHECK (length(trim(name)) BETWEEN 2 AND 100 AND name = trim(name)),
-    phone      TEXT    NOT NULL UNIQUE
+    phone      TEXT    NOT NULL -- CHANGED: not UNIQUE any more, a family can share one number
         CHECK (
             length(phone) = 11
             AND phone GLOB '03[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]'
@@ -990,6 +990,14 @@ class SmartRideDatabase:
                 ).fetchall()
         return [dict(r) for r in rows]
 
+    def get_requests_for_rider(self, rider_id: int) -> list[dict]:
+        with self._lock:
+            rows = self.conn.execute(
+                "SELECT * FROM v_ride_requests_detailed WHERE rider_id = ? ORDER BY request_id DESC;",
+                (rider_id,),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
     # --- Startup Hydration into In-Memory DSA Structures ---
 
     def hydrate_managers(self, user_manager, ride_manager) -> None:
@@ -1091,3 +1099,81 @@ class SmartRideDatabase:
                     ride.passengers.append(req)
 
             ride_manager._next_request_id = max(max_req_id, seq_map.get("ride_requests", 0)) + 1
+
+    # =====================================================================
+    # NEW FUNCTIONS (added for the mobile app)
+    # =====================================================================
+
+    def init_mobile_tables(self) -> None:
+        """Create the login table and the one-active-ride rule (SQL is at the end of this file)."""
+        with self._lock:
+            self.conn.executescript(MOBILE_SQL)
+
+    def save_password(self, user_id: int, password_hash: str) -> None:
+        with self.transaction() as cur:
+            cur.execute(
+                "INSERT INTO accounts (user_id, password_hash) VALUES (?, ?);",
+                (user_id, password_hash),
+            )
+
+    def get_account(self, cnic: str) -> dict | None:
+        with self._lock:
+            row = self.conn.execute(
+                """
+                SELECT a.user_id, a.password_hash
+                  FROM accounts a
+                  JOIN users u ON u.user_id = a.user_id
+                 WHERE u.cnic = ?;
+                """,
+                (cnic,),
+            ).fetchone()
+        return None if row is None else dict(row)
+
+    def get_rides_for_driver(self, driver_id: int) -> list[dict]:
+        """Every ride this driver posted, with the number of passengers and total fare."""
+        with self._lock:
+            rows = self.conn.execute(
+                """
+                SELECT r.ride_id, r.start_node, r.end_node, r.status, r.seats_available, r.created_at,
+                       COUNT(rr.request_id) AS passengers,
+                       COALESCE(SUM(rr.fare), 0.0) AS total_fare
+                  FROM rides r
+                  LEFT JOIN ride_requests rr
+                    ON rr.ride_id = r.ride_id AND rr.status = 'ACCEPTED'
+                 WHERE r.driver_id = ?
+                 GROUP BY r.ride_id
+                 ORDER BY r.ride_id DESC;
+                """,
+                (driver_id,),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+
+# =========================================================================
+# NEW SQL (added for the mobile app)
+# =========================================================================
+
+MOBILE_SQL = """
+-- Passwords are never saved, only a salted hash of them (see api/auth.py)
+CREATE TABLE IF NOT EXISTS accounts (
+    user_id       INTEGER PRIMARY KEY,
+    password_hash TEXT    NOT NULL CHECK (length(password_hash) > 40),
+    FOREIGN KEY (user_id) REFERENCES users(user_id)
+        ON DELETE CASCADE ON UPDATE CASCADE
+) STRICT;
+
+-- A driver can only have one active ride. A full ride is CLOSED with 0 seats left,
+-- a ride the driver cancelled is CLOSED with seats left (so it doesn't count).
+CREATE TRIGGER IF NOT EXISTS trg_rides_one_active_per_driver
+BEFORE INSERT ON rides
+BEGIN
+    SELECT RAISE(ABORT, 'Finish or cancel your current ride first.')
+    WHERE EXISTS (
+        SELECT 1
+          FROM rides
+         WHERE driver_id = NEW.driver_id
+           AND (status IN ('OPEN', 'IN_PROGRESS')
+                OR (status = 'CLOSED' AND seats_available = 0))
+    );
+END;
+"""

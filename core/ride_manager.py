@@ -1,3 +1,5 @@
+from copy import copy
+
 from core.map import Map
 from core.models import User, DriverProfile, Ride, RideRequest
 from ds.hashMap import HashMap
@@ -537,3 +539,49 @@ class RideManager:
             if r.rider_id == rider_id:
                 raise ValueError("Already a passenger of this ride.")
         return False
+    
+
+# =====================================================================
+# NEW FUNCTIONS (added for the mobile app)
+# =====================================================================
+
+# a ride is active until it is completed or cancelled (full rides are CLOSED with 0 seats)
+    def _is_active(self, ride: Ride) -> bool:
+        isFull = ride.status == "CLOSED" and ride.seats_available == 0
+        return ride.status in ("OPEN", "IN_PROGRESS") or isFull
+
+# the one ride this driver is running now, or None
+    def active_ride_of(self, driver_id: int) -> Ride | None:
+        for ride in self._iter_active_rides():
+            if ride.driver.user_id == driver_id and self._is_active(ride):
+                return ride
+        return None
+
+# the request or seat this rider has now, or None
+    def active_request_of(self, rider_id: int) -> RideRequest | None:
+        for ride in self._iter_active_rides():
+            if not self._is_active(ride):
+                continue
+            for request in list(ride.request_list) + ride.passengers:
+                if request.rider_id == rider_id:
+                    return request
+        return None
+
+# this rider's place in the waiting queue, or None
+    def waiting_request_of(self, rider_id: int) -> RideRequest | None:
+        for request in self.pending_requests.queue:
+            if request.rider_id == rider_id:
+                return request
+        return None
+
+# most a rider can pay: the whole distance alone. It drops when others share the ride.
+    def max_fare(self, pickup: str, dropoff: str) -> float:
+        distance, _ = self.map.get_route(pickup, dropoff)
+        return 0.0 if distance is None else distance * self.FARE_PER_KM
+
+# what this rider would pay if accepted now, with the passengers already on the ride.
+# Works on copies, so nobody's real fare changes.
+    def estimate_fare(self, ride: Ride, rider: User, pickup: str, dropoff: str, seats: int) -> float:
+        newRider = RideRequest(0, rider, pickup, dropoff, ride.ride_id, seats)
+        self.fareCalculate([copy(passenger) for passenger in ride.passengers] + [newRider], ride.route)
+        return newRider.fare

@@ -1,0 +1,50 @@
+HOW TO RUN SMARTRIDE
+
+1. Install uv (only once):
+   https://docs.astral.sh/uv/getting-started/installation/
+
+2. Open a terminal in this folder (the one with pyproject.toml).
+
+3. Start the app with fresh demo data (this deletes everything saved before):
+   uv run python main.py --reset
+
+   To start it again and keep what was saved:
+   uv run python main.py
+
+4. Open one of these in your browser:
+   http://127.0.0.1:8000            the app
+   http://127.0.0.1:8000/demo.html  three phones side by side
+   To stop the app: press Ctrl+C in the terminal.
+
+DEMO ACCOUNTS
+   Tap a person on the login screen and the form fills itself. The password is demo1234.
+   Drivers  Ayesha  35202-1111111-1   (UET to Emporium Mall, one passenger, one request)
+            Bilal   35202-2222222-2   (UET to Kalma Chowk)
+            Omar    35202-3333333-3   (Lahore Fort to DHA)
+   Riders   Zara    35202-4444444-4   (no ride yet)
+            Sana    35202-5555555-5   (waiting for Ayesha to accept)
+            Hamza   35202-6666666-6   (has a seat with Ayesha)
+
+A 2-MINUTE DEMO (use demo.html)
+   1. Press Log in on all three phones: Ayesha, Zara and Sana.
+   2. Zara: tap Emporium Mall, Find, Request.
+   3. Ayesha: accept both. Everyone's fare drops, because it is split.
+   4. Ayesha: Start journey. The car moves on all three phones.
+   5. Ayesha: End ride. The riders see what to pay.
+
+SEVERAL PEOPLE AT ONCE
+   demo.html, or just open the app in 2 or 3 tabs. Every tab keeps its own login.
+   Changes show up on the other side in about 3 seconds.
+
+OPEN IT ON A PHONE
+   Connect the phone and the laptop to the same Wi-Fi, then start the app with:
+   uv run python main.py --phone
+   Open the address it prints on the phone. If Windows asks, allow access on private networks.
+   Only use demo passwords here, because the connection is not encrypted.
+
+RUN THE TESTS
+   uv run pytest -q
+
+INTERNET
+   The app runs offline. The street map needs internet. Without it, the map shows
+   our own graph (places and roads) instead.

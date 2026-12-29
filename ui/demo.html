@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SmartRide demo: three phones</title>
+  <link rel="icon" href="data:,">
+  <style>
+    @font-face { font-family: Onest; src: url(vendor/onest.woff2) format("woff2"); font-weight: 100 900; }
+    body { margin: 0; height: 100dvh; box-sizing: border-box; padding: 22px 16px; background: #dfe3d7; display: flex; justify-content: center; gap: clamp(14px, 3vw, 48px); font-family: Onest, system-ui, sans-serif; }
+    iframe { flex: 0 1 390px; min-width: 320px; height: 100%; max-height: 844px; margin: auto 0; border: 0; border-radius: 34px; background: #fff; box-shadow: 0 0 0 8px #161a10, 0 20px 50px rgb(22 26 16 / .3); }
+    @media (max-width: 1020px) { body { justify-content: flex-start; overflow-x: auto; } }
+  </style>
+</head>
+<body>
+  <!-- Every phone has its own login. Phone 1 starts as a driver, 2 and 3 as riders. -->
+  <iframe src="/?phone=1" title="Phone 1, driver"></iframe>
+  <iframe src="/?phone=2" title="Phone 2, rider"></iframe>
+  <iframe src="/?phone=3" title="Phone 3, rider"></iframe>
+</body>
+</html>

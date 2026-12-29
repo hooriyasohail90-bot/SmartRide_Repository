@@ -3,7 +3,7 @@
 A carpooling system for Lahore, built for the Data Structures and Algorithms course at UET Lahore.
 People sign up as riders and can add a driver profile. Drivers post rides, riders join them, and fares are split by the distance each rider travels.
 
-To run it, see [HOW_TO_RUN.txt](HOW_TO_RUN.txt). [CHANGES.txt](CHANGES.txt) lists what is new.
+To run it, see [HOW_TO_RUN.txt](HOW_TO_RUN.txt).
 
 ## Layers
 

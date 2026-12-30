@@ -12,7 +12,7 @@ from api.auth import LoggedIn, get_token, require_driver_of, require_own_request
 from api.service import SmartRideService
 from core.models import DriverProfile, User
 from data.database import DEFAULT_DB_PATH
-from data.map_data import EDGES
+from data.map_data import EDGES, PLACE_TYPES
 
 UI_FOLDER = Path(__file__).resolve().parent.parent / "ui"
 
@@ -121,7 +121,7 @@ def create_app(db_path=DEFAULT_DB_PATH) -> FastAPI:
     @app.get("/locations")
     async def locations():
         return [
-            {"name": name, "lat": lat, "lon": lon}
+            {"name": name, "lat": lat, "lon": lon, "type": PLACE_TYPES.get(name, "area")}
             for name, (lat, lon) in service().map.graph.nodes.items()
         ]
 
@@ -147,7 +147,7 @@ def create_app(db_path=DEFAULT_DB_PATH) -> FastAPI:
 
     @app.post("/rides/{ride_id}/start")
     async def start_ride(ride_id: int, user: LoggedIn):
-        return service().start_ride(my_ride(ride_id, user)).to_dict()
+        return service().end_ride(my_ride(ride_id, user)).to_dict()
 
     @app.post("/rides/{ride_id}/complete")
     async def complete_ride(ride_id: int, user: LoggedIn):
@@ -175,7 +175,7 @@ def create_app(db_path=DEFAULT_DB_PATH) -> FastAPI:
     @app.post("/rides/{ride_id}/requests/{request_id}/cancel")
     async def cancel_request(ride_id: int, request_id: int, user: LoggedIn):
         require_own_request(service()._require_ride(ride_id), request_id, user)
-        service().cancel_request(ride_id, request_id)
+        service().cancel_trip(ride_id, request_id)
         return {"status": "CANCELLED"}
 
     # --- waiting queue (riders are matched when a driver posts a ride) ---

@@ -183,6 +183,8 @@ class SmartRideService:
             for group, ride in matches:
                 for request in group:
                     self._save_matched_request(request)
+            for request in self.rides.matchWaitingRiders():  # NEW: whoever the groups left out
+                self._save_matched_request(request)
         return matches
 
     # --- helpers for requests ---
@@ -256,8 +258,10 @@ class SmartRideService:
     # join_queue + the one-trip rule
     def wait_for_ride(self, rider_id: int, pickup: str, dropoff: str, seats: int = 1) -> RideRequest:
         self._require_free(rider_id)
-        return self.join_queue(rider_id, pickup, dropoff, seats)
-
+        request = self.join_queue(rider_id, pickup, dropoff, seats)
+        self.match_groups()  # a ride may have been posted a moment ago
+        return request
+    
     # --- what the app shows right now (it asks for this every few seconds) ---
 
     def get_status(self, user_id: int) -> dict:
@@ -338,15 +342,60 @@ class SmartRideService:
 
     # --- demo ---
 
-    # There is no GPS, so the car on the map is simulated: 3 seconds for every km.
-    # Everyone on the ride gets the same start time, so they all see the car in the same place.
-    def _drive(self, ride: Ride) -> dict | None:
-        if ride.status != "IN_PROGRESS" or ride.total_dist_km is None:
-            return None
-        if self.drive_starts.search(ride.ride_id) is None:
-            self.drive_starts.insert(ride.ride_id, time.time())
-        return {"started": self.drive_starts.search(ride.ride_id), "seconds": ride.total_dist_km * 3}
+    # There is no GPS, so the car is simulated. The timeline says when it reaches and
+    # leaves every stop. It is made once, when the ride starts, so all phones agree.
+    SECONDS_PER_KM = 2
+    SECONDS_AT_STOP = 5  # the car waits this long where someone gets in or out
 
+    def _drive(self, ride: Ride) -> dict | None:
+        if ride.status != "IN_PROGRESS":
+            return None
+        drive = self.drive_starts.search(ride.ride_id)
+        if drive is None:
+            drive = {"started": time.time(), "timeline": self._make_timeline(ride)}
+            self.drive_starts.insert(ride.ride_id, drive)
+        return drive
+
+    def _make_timeline(self, ride: Ride) -> list[dict]:
+        busy_stops = {p.pickup for p in ride.passengers} | {p.dropoff for p in ride.passengers}
+        timeline = []
+        clock = 0.0
+        previous = None
+        for stop in ride.route:
+            name = stop["name"]
+            if previous is not None:
+                clock += (self.map.get_route(previous, name)[0] or 0) * self.SECONDS_PER_KM
+            arrive = clock
+            if name in busy_stops:
+                clock += self.SECONDS_AT_STOP
+            timeline.append({"name": name, "arrive": arrive, "leave": clock})
+            previous = name
+        return timeline
+
+    def _is_picked_up(self, ride: Ride, request_id: int) -> bool:
+        drive = self._drive(ride)
+        if drive is None:
+            return False
+        seconds = time.time() - drive["started"]
+        pickup = next((p.pickup for p in ride.passengers if p.request_id == request_id), None)
+        return any(stop["name"] == pickup and seconds >= stop["leave"] for stop in drive["timeline"])
+
+    # cancel_request + the pickup rule: a rider can cancel until the car leaves their pickup
+    def cancel_trip(self, ride_id: int, request_id: int) -> None:
+        if self._is_picked_up(self._require_ride(ride_id), request_id):
+            raise ValueError("You can't cancel after you've been picked up.")
+        self.cancel_request(ride_id, request_id)
+        self.match_groups()  # the free seat may suit someone who is waiting
+
+    # complete_ride + the arrival rule: a driver can't stop halfway with people in the car
+    def end_ride(self, ride_id: int) -> Ride:
+        ride = self._require_ride(ride_id)
+        drive = self._drive(ride)
+        if drive is not None and ride.passengers:
+            if time.time() - drive["started"] < drive["timeline"][-1]["arrive"]:
+                raise ValueError("You can end the ride when you reach the last stop.")
+        return self.complete_ride(ride_id)
+    
     # the demo people that exist in this database, for the one-tap login
     def get_demo_accounts(self) -> list[dict]:
         accounts = []

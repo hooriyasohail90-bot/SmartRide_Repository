@@ -376,9 +376,9 @@ BEGIN
     WHERE OLD.status != 'PENDING' AND NEW.status != OLD.status
     AND NOT (OLD.status = 'ACCEPTED' AND NEW.status = 'CANCELLED');
 
-    SELECT RAISE(ABORT, 'Cannot cancel after the ride has started')
+    SELECT RAISE(ABORT, 'Cannot cancel after the ride is completed')
     WHERE NEW.status = 'CANCELLED'
-      AND (SELECT status FROM rides WHERE ride_id = NEW.ride_id) IN ('IN_PROGRESS', 'COMPLETED');
+    AND (SELECT status FROM rides WHERE ride_id = NEW.ride_id) = 'COMPLETED';
 
     SELECT RAISE(ABORT, 'Cannot accept request on a CLOSED ride')
     WHERE OLD.status = 'PENDING'

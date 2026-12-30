@@ -5,13 +5,13 @@ const $ = (id) => document.getElementById(id);
 
 let me = null;          // the logged-in user
 let status = null;      // my active ride, trip or place in the queue
-let places = [];
+let places = [];         // every place on our map, from data/map_data.py
 let distances = {};     // km from my pickup to every other place
 let preview = null;     // the route on the map while filling in a form
 let clockGap = 0;       // server clock minus this device's clock, in seconds
 let found = null;       // the last search and its results
 let finished = null;    // a trip that just ended, shown once
-const chosen = { pickup: "UET Lahore", dropoff: null, start: "UET Lahore", end: null };
+const chosen = { pickup: null, dropoff: null, start: null, end: null };
 
 // The login is kept per browser tab, so every tab can be a different person.
 // demo.html opens three phones in one tab (?phone=1, 2, 3), so each phone gets its own key.
@@ -81,16 +81,12 @@ const firstName = (name) => name.split(" ")[0];
 const icon = (name, kind = "") => `<svg class="icon ${kind}" aria-hidden="true"><use href="vendor/icons.svg#${name}" /></svg>`;
 const km = (distance) => `${distance.toFixed(1)} km`;
 
-const PLACE_ICONS = {
-  "UET Lahore": "graduation-cap", "Punjab University (New Campus)": "graduation-cap",
-  "Allama Iqbal International Airport": "plane", "Lahore Junction Railway Station": "train-front",
-  "Badshahi Mosque": "moon-star", "Data Darbar": "moon-star", "Bahria Town (Grand Jamia Mosque)": "moon-star",
-  "Lahore Fort": "landmark", "Minar-e-Pakistan": "landmark", "Gaddafi Stadium": "trophy",
-  "Lahore Zoo": "trees", "Jilani Park (Race Course)": "trees",
-  "Liberty Market": "shopping-bag", "Anarkali Bazaar": "shopping-bag", "MM Alam Road": "shopping-bag",
-  "Packages Mall": "shopping-bag", "Emporium Mall": "shopping-bag", "Dolmen Mall Lahore": "shopping-bag",
+// the backend says what type a place is, this only picks a drawing for it
+const TYPE_ICONS = {
+  university: "graduation-cap", airport: "plane", station: "train-front", mosque: "moon-star",
+  landmark: "landmark", stadium: "trophy", park: "trees", shopping: "shopping-bag",
 };
-const placeIcon = (name) => PLACE_ICONS[name] ?? "map-pin";
+const placeIcon = (name) => TYPE_ICONS[places.find((p) => p.name === name)?.type] ?? "map-pin";
 const placeRow = (name, action, distance) => `
   <button type="button" data-${action}="${safe(name)}"><span>${icon(placeIcon(name))}</span>${safe(name)}<small>${distance === undefined ? "" : km(distance)}</small></button>`;
 const stops = (from, to) => `<ul class="stops"><li>${safe(from)}</li><li>${safe(to)}</li></ul>`;
@@ -124,16 +120,15 @@ const fit = (points, side, top, bottom) => map.fitBounds(points, {
   paddingTopLeft: [side, top], paddingBottomRight: [side, (visibleSheet()?.offsetHeight ?? 0) + bottom], maxZoom: 14,
 });
 
+let pins = [];
 function drawPlaces() {
   placeLayer.clearLayers();
-  places.forEach((p) => {
-    L.marker([p.lat, p.lon], {
-      icon: L.divIcon({ className: "pin", html: icon(placeIcon(p.name)), iconSize: [24, 24] }),
-      title: p.name, alt: p.name,
-    }).on("click", () => {
-      if (!$("screen-home").hidden && !$("search-bar").hidden) goTo(p.name);
-    }).addTo(placeLayer);
-  });
+  pins = places.map((p) => L.marker([p.lat, p.lon], {
+    icon: L.divIcon({ className: "pin", html: icon(placeIcon(p.name)), iconSize: [24, 24] }),
+    title: p.name, alt: p.name,
+  }).on("click", () => {
+    if (!$("screen-home").hidden && !$("search-bar").hidden) goTo(p.name);
+  }).addTo(placeLayer));
   labelPlaces();
 }
 
@@ -142,12 +137,20 @@ let labels = [];
 function labelPlaces() {
   labels.forEach((label) => label.remove());
   labels = [];
-  const pins = places.map((p) => map.latLngToContainerPoint([p.lat, p.lon]));
-  const taken = pins.map((c) => [c.x - 13, c.y - 13, c.x + 13, c.y + 13]);
+  const points = places.map((p) => map.latLngToContainerPoint([p.lat, p.lon]));
+  // where pins are too close together the later ones shrink to a dot, until you zoom in
+  const taken = [];
+  const big = points.map(({ x, y }, i) => {
+    const room = !taken.some((t) => Math.abs(x - t[0] - 13) < 26 && Math.abs(y - t[1] - 13) < 26);
+    if (room) taken.push([x - 13, y - 13, x + 13, y + 13]);
+    pins[i]?.getElement()?.classList.toggle("dot", !room);
+    return room;
+  });
   places.forEach((p, i) => {
+    if (!big[i]) return;
     const short = p.name.replace(/ \(.*/, "").replace("Allama Iqbal International ", "").replace("Lahore Junction ", "");
     const width = short.length * 6.7 + 16;
-    const { x, y } = pins[i];
+    const { x, y } = points[i];
     for (const [direction, box] of [["right", [x + 15, y - 12, x + 15 + width, y + 12]], ["left", [x - 15 - width, y - 12, x - 15, y + 12]]]) {
       if (box[0] < 0 || box[2] > map.getSize().x) continue;
       if (taken.some((t) => box[0] < t[2] && box[2] > t[0] && box[1] < t[3] && box[3] > t[1])) continue;
@@ -170,9 +173,11 @@ function drawRoute(route) {
   $("map").classList.toggle("on-route", Boolean(route));
   $("map").classList.toggle("plain", !me); // no pins behind the login form
   if (!route) {
-    // Bahria Town is so far out that fitting it squeezes the other 19 places together
-    const city = places.filter((p) => !p.name.startsWith("Bahria"));
-    if (city.length) fit(city.map((p) => [p.lat, p.lon]), 30, 100, 26);
+    // show the middle of the city: the closest 70% of the places. The rest are a swipe away
+    if (!places.length) return;
+    const middle = [31.53, 74.33];
+    const city = places.map((p) => [p.lat, p.lon]).sort((a, b) => map.distance(a, middle) - map.distance(b, middle));
+    fit(city.slice(0, Math.ceil(city.length * 0.7)), 30, 100, 26);
     return;
   }
   const points = route.stops.map((stop) => [stop.lat, stop.lon]);
@@ -187,60 +192,65 @@ function drawRoute(route) {
 }
 
 // ---------- the moving car ----------
-// There is no GPS, so the drive is simulated from the time the ride started.
-// The server sends that time, so every phone shows the car in the same place.
+// There is no GPS, so the drive is simulated. The server sends a timeline: the second when
+// the car reaches and leaves every stop. It waits where someone gets in or out.
 
 const car = L.marker([0, 0], {
   interactive: false, zIndexOffset: 1000,
   icon: L.divIcon({ className: "car", iconSize: [34, 34], html: `<svg viewBox="0 0 34 34"><rect x="9" y="3" width="16" height="28" rx="6" fill="#c4f53a" stroke="#161a10" stroke-width="2.5"/><path d="M12 12h10l-1.5-3.5h-7zM12.5 23h9l-1 3h-7z" fill="#161a10"/></svg>` }),
 });
 
+const secondsDriven = (ride) => Date.now() / 1000 + clockGap - ride.drive.started;
+const stopTimes = (ride, name) => ride.drive.timeline.find((stop) => stop.name === name);
+
+// where one passenger is: "coming" (car on its way), "here" (car at the pickup), "riding" or "arrived"
+function stageOf(ride, passenger) {
+  const now = secondsDriven(ride);
+  const pickup = stopTimes(ride, passenger.pickup);
+  if (now < pickup.arrive) return "coming";
+  if (now < pickup.leave) return "here";
+  return now < stopTimes(ride, passenger.dropoff).arrive ? "riding" : "arrived";
+}
+const lastStopReached = (ride) => secondsDriven(ride) >= ride.drive.timeline.at(-1).arrive;
+
+// changes when someone gets in or out, which is when the sheet has to be drawn again
+const stagesNow = (ride) => status.trip
+  ? stageOf(ride, status.trip)
+  : ride.passengers.map((p) => stageOf(ride, p)).join() + lastStopReached(ride);
+
+let shownStages = "";
 function moveCar() {
   const ride = status?.ride ?? status?.trip?.ride;
   if (!ride?.drive || $("screen-home").hidden) return car.remove();
-  const stops = ride.stops;
-  const legs = stops.slice(1).map((stop, i) => map.distance([stops[i].lat, stops[i].lon], [stop.lat, stop.lon]));
-  const whole = legs.reduce((a, b) => a + b, 0);
-  const part = Math.min(Math.max((Date.now() / 1000 + clockGap - ride.drive.started) / ride.drive.seconds, 0), 1);
-  let left = part * whole;
-  let leg = 0;
-  while (leg < legs.length - 1 && left > legs[leg]) left -= legs[leg++];
-  const [a, b] = [stops[leg], stops[leg + 1]];
-  const t = Math.min(left / legs[leg], 1);
-  car.setLatLng([a.lat + (b.lat - a.lat) * t, a.lon + (b.lon - a.lon) * t]).addTo(map);
+  if (stagesNow(ride) !== shownStages) return showHome();
+
+  const now = secondsDriven(ride);
+  const { timeline } = ride.drive;
+  let i = timeline.findIndex((stop) => now < stop.leave); // the stop the car is at or driving to
+  if (i < 0) i = timeline.length - 1;
+  const leg = Math.max(i, 1);
+  const [a, b] = [ride.stops[leg - 1], ride.stops[leg]];
+  const [left, reached] = [timeline[leg - 1].leave, timeline[leg].arrive];
+  const part = Math.min(Math.max((now - left) / (reached - left), 0), 1);
+  car.setLatLng([a.lat + (b.lat - a.lat) * part, a.lon + (b.lon - a.lon) * part]).addTo(map);
   const [from, to] = [map.project([a.lat, a.lon]), map.project([b.lat, b.lon])];
   car.getElement().firstChild.style.transform = `rotate(${Math.atan2(to.x - from.x, from.y - to.y)}rad)`;
 
-  const title = $("drive-title");
-  if (!title) return;
-  const at = part >= 1 ? stops.length - 1 : leg; // the last stop the car has reached
-  const text = driveText(stops, at, part >= 1);
-  if (title.textContent !== text) {
-    title.textContent = text;
-    drawRoute({ key: `ride ${ride.ride_id}`, stops }); // a longer text makes the sheet taller
+  // the bar: a rider sees the way to their pickup first, then the way to their dropoff
+  let [begin, end] = [0, timeline.at(-1).arrive];
+  if (status.trip) {
+    const pickup = stopTimes(ride, status.trip.pickup);
+    [begin, end] = now < pickup.leave ? [0, pickup.arrive] : [pickup.leave, stopTimes(ride, status.trip.dropoff).arrive];
   }
-  $("drive-bar").style.width = `${part * 100}%`;
+  $("drive-bar").style.width = `${end > begin ? Math.min((now - begin) / (end - begin), 1) * 100 : 100}%`;
+
+  const next = $("next-stop");
+  const text = now >= timeline[i].arrive ? `At ${timeline[i].name}` : `Next stop: ${timeline[i].name}`;
+  if (next && next.textContent !== text) next.textContent = text;
 }
 setInterval(moveCar, 60);
 
-function driveText(stops, at, arrived) {
-  const index = (name) => stops.findIndex((stop) => stop.name === name);
-  const next = stops[Math.min(at + 1, stops.length - 1)].name;
-  const { trip, ride } = status;
-  if (trip) {
-    if (at >= index(trip.dropoff)) return `You've reached ${trip.dropoff}`;
-    if (at < index(trip.pickup)) return `Coming to pick you up at ${trip.pickup}`;
-    return `On the way. Next stop: ${next}`;
-  }
-  if (arrived) return `You've reached ${ride.end}`;
-  const pickups = ride.passengers.filter((p) => p.pickup === next).map((p) => firstName(p.rider_name));
-  const drops = ride.passengers.filter((p) => p.dropoff === next).map((p) => firstName(p.rider_name));
-  if (pickups.length) return `Pick up ${pickups.join(" and ")} at ${next}`;
-  if (drops.length) return `Drop off ${drops.join(" and ")} at ${next}`;
-  return `Next stop: ${next}`;
-}
-
-const driveHead = `<h2 id="drive-title">On the way</h2><div class="bar"><i id="drive-bar"></i></div>`;
+const driveBar = '<div class="bar"><i id="drive-bar"></i></div>';
 
 // ---------- moving between screens ----------
 // The screen name is in the address (#find), so the phone's Back button works.
@@ -291,20 +301,21 @@ function show() {
 
 function showHome() {
   const { ride, trip, waiting } = status ?? {};
+  const shown = ride ?? trip?.ride;
+  shownStages = shown?.drive ? stagesNow(shown) : "";
   $("search-bar").hidden = Boolean(ride || trip || waiting || finished);
   if (ride) $("sheet").innerHTML = journeySheet(ride);
   else if (trip) $("sheet").innerHTML = tripSheet(trip);
   else if (finished) $("sheet").innerHTML = finishedSheet(finished);
   else if (waiting) $("sheet").innerHTML = waitingSheet(waiting);
   else $("sheet").innerHTML = homeSheet();
-  const shown = ride ?? trip?.ride;
   drawRoute(shown ? { key: `ride ${shown.ride_id}`, stops: shown.stops } : null);
   moveCar();
 }
 
 // every place on our map, nearest to the pickup first
 function homeSheet() {
-  const from = chosen.pickup ?? "UET Lahore";
+  const from = chosen.pickup ?? places[0].name;
   const near = places.filter((p) => p.name !== from).sort((a, b) => distances[a.name] - distances[b.name]);
   return `
     <div><h2>Where to, ${safe(firstName(me.name))}?</h2><p>All ${places.length} places, nearest to ${safe(from)} first</p></div>
@@ -319,21 +330,31 @@ function goTo(name) {
 }
 
 function tripSheet(trip) {
-  const driver = firstName(trip.ride.driver_name);
-  const step = trip.ride.status === "IN_PROGRESS" ? 3 : trip.status === "ACCEPTED" ? 2 : 1;
-  const title = ["", `Waiting for ${driver} to accept`, `You're in. ${driver} will start soon`][step];
-  const steps = ["Requested", "Accepted", "On the way"]
+  const { ride } = trip;
+  const driver = firstName(ride.driver_name);
+  const stage = ride.drive ? stageOf(ride, trip) : trip.status === "ACCEPTED" ? "accepted" : "requested";
+  const [step, title] = {
+    requested: [1, `Waiting for ${driver} to accept`],
+    accepted: [2, `You're in. ${driver} will start soon`],
+    coming: [3, `${driver} is on the way to you`],
+    here: [3, `${driver} is at your pickup`],
+    riding: [4, `On your way to ${trip.dropoff}`],
+    arrived: [4, `You've reached ${trip.dropoff}`],
+  }[stage];
+  const steps = ["Requested", "Accepted", "Driver coming", "On the way"]
     .map((name, i) => `<li class="${i < step ? "done" : ""}">${name}</li>`).join("");
   const saved = Math.round(trip.max_fare - trip.fare);
   const note = step === 1 ? "Less if others share the ride" : saved > 0 ? `<span class="save">You save Rs ${saved} by sharing</span>` : seatText(trip.seats_needed);
   return `
-    ${step === 3 ? driveHead : `<h2>${safe(title)}</h2><ol class="steps">${steps}</ol>`}
-    ${driverLine(trip.ride, step === 1 ? "pulse" : "")}
+    <h2>${safe(title)}</h2>
+    <ol class="steps">${steps}</ol>
+    ${ride.drive ? driveBar : ""}
+    ${stage === "riding" ? '<p id="next-stop">&nbsp;</p>' : ""}
+    ${driverLine(ride, step === 1 || stage === "coming" ? "pulse" : "")}
     ${stops(trip.pickup, trip.dropoff)}
     <div class="pay"><div>Fare<br><small>${note}</small></div>
       <span class="price">${step === 1 ? `Up to ${rupees(trip.max_fare)}` : rupees(trip.fare)}</span></div>
-    ${trip.driver_phone ? `<a class="second" href="tel:${safe(trip.driver_phone)}">${icon("phone")}Call ${safe(driver)}</a>` : ""}
-    ${step < 3 ? `<button type="button" class="quiet danger" data-action="cancel" data-ride="${trip.ride_id}" data-request="${trip.request_id}">Cancel ${step === 1 ? "request" : "my seat"}</button>` : ""}`;
+    ${step < 4 ? `<button type="button" class="quiet danger" data-action="cancel" data-ride="${trip.ride_id}" data-request="${trip.request_id}">Cancel ${step === 1 ? "request" : "my seat"}</button>` : ""}`;
 }
 
 const waitingSheet = (waiting) => `
@@ -356,19 +377,34 @@ function finishedSheet(trip) {
     <button type="button" class="main" data-action="done">${label === "Completed" ? "Done" : "Find another ride"}</button>`;
 }
 
-const personRow = (p) => `
+const personRow = (p, note = "") => `
   <div class="person">${face(p.rider_name, "rider")}
     <div><h3>${safe(p.rider_name)}</h3><p>${safe(p.pickup)} to ${safe(p.dropoff)}, ${seatText(p.seats_needed)}</p></div>
-    ${p.phone ? `<b>${rupees(p.fare)}</b><a class="round call" href="tel:${safe(p.phone)}" aria-label="Call ${safe(p.rider_name)}">${icon("phone")}</a>` : ""}
+    ${p.status === "ACCEPTED" ? `<div class="fare"><b>${rupees(p.fare)}</b>${note}</div>` : ""}
   </div>`;
 
 const total = (ride) => ride.passengers.reduce((sum, p) => sum + p.fare, 0);
 
-const journeySheet = (ride) => `
-  ${driveHead}
-  ${ride.passengers.map(personRow).join("")}
-  <div class="pay"><span>You collect</span><span class="price">${rupees(total(ride))}</span></div>
-  <button type="button" class="main" data-action="complete" data-ride="${ride.ride_id}">End ride</button>`;
+const STAGE_TAGS = { coming: ["Waiting", ""], here: ["Getting in", "good"], riding: ["In the car", "good"], arrived: ["Dropped off", ""] };
+
+function journeyTitle(ride) {
+  const names = (stage) => ride.passengers.filter((p) => stageOf(ride, p) === stage).map((p) => firstName(p.rider_name)).join(" and ");
+  if (!ride.passengers.length) return "Everyone cancelled";
+  if (lastStopReached(ride)) return `You've reached ${ride.end}`;
+  if (names("here")) return `Picking up ${names("here")}`;
+  return `On the way to ${ride.end}`;
+}
+
+// a driver can't cancel a ride that has started, or end it before the last stop
+function journeySheet(ride) {
+  const canEnd = lastStopReached(ride) || !ride.passengers.length;
+  return `
+    <div><h2>${safe(journeyTitle(ride))}</h2><p id="next-stop">&nbsp;</p></div>
+    ${driveBar}
+    ${ride.passengers.map((p) => personRow(p, tag(STAGE_TAGS[stageOf(ride, p)]))).join("")}
+    <div class="pay"><span>You collect</span><span class="price">${rupees(total(ride))}</span></div>
+    <button type="button" class="main" data-action="complete" data-ride="${ride.ride_id}" ${canEnd ? "" : "disabled"}>${canEnd ? "End ride" : "You can end the ride at the last stop"}</button>`;
+}
 
 // ---------- driver's requests ----------
 
@@ -488,6 +524,8 @@ async function checkStatus() {
   if (old?.waiting && fresh.trip) showMessage(`We found ${fresh.trip.ride.driver_name} for you.`);
   if (old?.ride && fresh.ride && fresh.ride.requests.some((r) => !old.ride.requests.some((o) => o.request_id === r.request_id)))
     showMessage("New request");
+  const gone = old?.ride && fresh.ride && old.ride.passengers.find((p) => !fresh.ride.passengers.some((f) => f.request_id === p.request_id));
+  if (gone) showMessage(`${gone.rider_name} cancelled.`);
 
   status = fresh;
   show();
@@ -620,7 +658,7 @@ async function openPicker(field) {
 let pickerDistances = {};
 function listPlaces() {
   const text = $("picker-search").value.trim().toLowerCase();
-  const matches = places.filter((p) => p.name.toLowerCase().includes(text) && p.name !== chosen[OTHER_PLACE[picking]]);
+  const matches = [...places].sort((a, b) => a.name.localeCompare(b.name)).filter((p) => p.name.toLowerCase().includes(text) && p.name !== chosen[OTHER_PLACE[picking]]);
   $("picker-list").innerHTML = matches.map((p) => placeRow(p.name, "pick", pickerDistances[p.name])).join("")
     || "<p>No place with that name.</p>";
 }
@@ -673,7 +711,7 @@ async function enterApp(login, screen) {
 function leaveApp() {
   setToken(null);
   me = status = found = finished = preview = null;
-  Object.assign(chosen, { pickup: "UET Lahore", dropoff: null, start: "UET Lahore", end: null });
+  setStartPlaces();
   document.querySelectorAll("form").forEach((form) => form.reset());
   go("login");
   run(null, loadDemoAccounts);
@@ -689,8 +727,9 @@ async function loadDemoAccounts() {
     <button type="button" data-demo="${i}" aria-pressed="false">${face(account.name, account.is_driver ? "" : "rider")}
       ${safe(firstName(account.name))}<small>${account.is_driver ? "Driver" : "Rider"}</small></button>`).join("");
   // in demo.html every phone starts with a different person filled in: a driver, then riders
-  const start = { 1: 0, 2: 3, 3: 4 }[phoneNumber];
-  if (demoAccounts[start]) fillDemo(start);
+  const people = [demoAccounts.find((a) => a.is_driver), ...demoAccounts.filter((a) => !a.is_driver)];
+  const start = demoAccounts.indexOf(people[phoneNumber - 1]);
+  if (start >= 0) fillDemo(start);
   if (!$("screen-login").hidden) drawRoute(null);
 }
 
@@ -745,14 +784,20 @@ $("log-out").addEventListener("click", (event) => run(event.target, async () => 
 
 // ---------- start ----------
 
+// forms start with the first place in map_data.py
+function setStartPlaces() {
+  Object.assign(chosen, { pickup: places[0].name, dropoff: null, start: places[0].name, end: null });
+}
+
 async function loadDistances() {
-  distances = await api("GET", `/distances?${new URLSearchParams({ start: chosen.pickup ?? "UET Lahore" })}`);
+  distances = await api("GET", `/distances?${new URLSearchParams({ start: chosen.pickup ?? places[0].name })}`);
 }
 
 document.querySelectorAll(".swap").forEach((button) => (button.innerHTML = icon("arrow-up-down")));
 
 run(null, async () => {
-  places = (await api("GET", "/locations")).sort((a, b) => a.name.localeCompare(b.name));
+  places = await api("GET", "/locations");
+  setStartPlaces();
   await loadDistances();
   if (getToken()) {
     try {

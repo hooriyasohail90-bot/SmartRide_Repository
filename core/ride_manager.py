@@ -84,7 +84,8 @@ class RideManager:
 # -- Rider cancels their own request (cancel_ride cancels the whole ride)
     def cancel_request(self, ride_id: int, request_id: int) -> bool:
         ride = self._get_ride(ride_id)
-        if ride is None or ride.status not in ("OPEN", "CLOSED"):
+                # was: ("OPEN", "CLOSED")
+        if ride is None or ride.status not in ("OPEN", "CLOSED", "IN_PROGRESS"):
             return False
         for request in ride.request_list:
             if request.request_id == request_id:
@@ -93,7 +94,8 @@ class RideManager:
                 return True
         for request in ride.passengers:
             if request.request_id == request_id:
-                isFull = ride.seats_available == 0
+                # was: isFull = ride.seats_available == 0
+                isFull = ride.status == "CLOSED" and ride.seats_available == 0
                 ride.passengers.remove(request)
                 ride.seats_available += request.seats_needed
                 request.status = "CANCELLED"
@@ -218,7 +220,7 @@ class RideManager:
 
             if ride.ride_id in assignedride:
                 continue
-            if any(request.rider_id == ride.driver.user_id for request in group):
+            if not self._group_can_join(ride, group):
                 continue
             isCompatible = True
             if ride.status != "OPEN" or ride.seats_available < seatsRequiredforGroup:
@@ -251,6 +253,30 @@ class RideManager:
 
         return None
     
+    # every open ride that passes pickup then dropoff, best score first
+    def search_rides(self, pickup: str, dropoff: str, seats_needed: int = 1) -> list[Ride]:
+        compatibleRides = maxHeap()
+        distance, _ = self.map.get_route(pickup, dropoff)
+        if distance is None:
+            return []
+        for ride in self._iter_active_rides():
+            if ride.status != "OPEN" or ride.seats_available < seats_needed:
+                continue
+            driverStops = [stop["name"] for stop in ride.route]
+            if pickup not in driverStops or dropoff not in driverStops:
+                continue
+            if driverStops.index(pickup) >= driverStops.index(dropoff):
+                continue
+            U = float(seats_needed / ride.seats_available) * 100
+            D = (1 / float(1 + abs(ride.total_dist_km - distance))) * 100
+            compatibleRides.insertInMaxHeap((0.7 * U + 0.3 * D, ride))
+
+        results = []
+        while compatibleRides.heap:
+            score, ride = compatibleRides.extractMax() # type: ignore
+            results.append(ride)
+        return results
+
 # handles an individual passenger requesting an existing ride (request_ride).
 
     def request_ride(self, ride_id: int, rider: User, pickup: str, dropoff: str, seats_needed: int = 1, request_id: int | None = None) -> RideRequest:
@@ -322,6 +348,8 @@ class RideManager:
         for ride in self._iter_active_rides():
             if ride.ride_id in request.rejectedRide_ids:
                 continue
+            if not self._group_can_join(ride, [request]):
+                continue
             if ride.seats_available <= 0:
                 continue
             if ride.seats_available < request.seats_needed:
@@ -348,6 +376,8 @@ class RideManager:
         if all(request .ride_id is None for request in group):
             for ride in self._iter_active_rides():
                 countRequest = 0
+                if not self._group_can_join(ride, group):
+                    continue
                 if ride.seats_available < seats:
                     continue
                 if ride.seats_available <= 0:
@@ -528,6 +558,21 @@ class RideManager:
                 r.status = "NOT_ACCEPTED"
                 ride.request_list.delete_node(r)
 
+# --- True if every rider in the group is allowed on this ride (used when matching and rematching) ---
+    def _group_can_join(self, ride: Ride, group: list[RideRequest]) -> bool:
+        rider_ids = [request.rider_id for request in group]
+        if len(rider_ids) != len(set(rider_ids)):
+            return False
+        # CHANGED: never send a rider back to a driver who already rejected them
+        if any(ride.ride_id in request.rejectedRide_ids for request in group):
+            return False
+        try:
+            for rider_id in rider_ids:
+                self._cannot_join(ride, rider_id)
+        except ValueError:
+            return False
+        return True
+
 # --- Prevents driver to join ride as passenger, duplicate requests and passengers to send another request ---
     def _cannot_join(self, ride: Ride, rider_id: int) -> bool:
         if ride.driver.user_id == rider_id:
@@ -539,7 +584,6 @@ class RideManager:
             if r.rider_id == rider_id:
                 raise ValueError("Already a passenger of this ride.")
         return False
-    
 
 # =====================================================================
 # NEW FUNCTIONS (added for the mobile app)
@@ -585,3 +629,17 @@ class RideManager:
         newRider = RideRequest(0, rider, pickup, dropoff, ride.ride_id, seats)
         self.fareCalculate([copy(passenger) for passenger in ride.passengers] + [newRider], ride.route)
         return newRider.fare
+
+# Gives every waiting rider a ride on their own, first come first served.
+    def matchWaitingRiders(self) -> list[RideRequest]:
+        matched = []
+        for request in list(self.pending_requests.queue):
+            distance, route = self.map.get_route(request.pickup, request.dropoff)
+            ride = self.find_rides([request], route, distance, set())
+            if ride is None:
+                continue
+            self.pending_requests.queue.delete_node(request)
+            request.ride_id = ride.ride_id
+            ride.request_list.insert_at_end(request)
+            matched.append(request)
+        return matched

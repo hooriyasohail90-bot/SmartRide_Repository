@@ -15,7 +15,7 @@ def seed(service: SmartRideService) -> None:
 
     # a finished trip, so "My trips" isn't empty
     old = service.post_ride(bilal, "Packages Mall", "Badshahi Mosque", 3)
-    for rider, pickup in ((zara, "Packages Mall"), (hamza, "Gaddafi Stadium")):
+    for rider, pickup in ((zara, "Packages Mall"), (hamza, "MM Alam Road")):
         request = service.send_request(old.ride_id, rider, pickup, "Badshahi Mosque")
         service.accept_request(old.ride_id, request.request_id)
     service.start_ride(old.ride_id)
@@ -27,9 +27,9 @@ def seed(service: SmartRideService) -> None:
     service.post_ride(omar, "Lahore Fort", "DHA Phase 5 (Penta Square)", 3)
 
     # Hamza already has a seat with Ayesha, and Sana is waiting for an answer
-    request = service.send_request(ride.ride_id, hamza, "UET Lahore", "Punjab University (New Campus)")
+    request = service.send_request(ride.ride_id, hamza, "UET Lahore", "Allama Iqbal Town")
     service.accept_request(ride.ride_id, request.request_id)
-    service.send_request(ride.ride_id, sana, "Lahore Zoo", "Emporium Mall")
+    service.send_request(ride.ride_id, sana, "Shadman", "Emporium Mall")
 
 
 if __name__ == "__main__":

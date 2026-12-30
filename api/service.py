@@ -6,12 +6,19 @@ from core.map import Map
 from core.models import DriverProfile, Ride, RideRequest, User
 from core.ride_manager import RideManager
 from core.user_manager import UserManager
+from core.validation import (
+    check_all,
+    clean_capacity,
+    clean_license_no,
+    clean_license_plate,
+    clean_name,
+    clean_vehicle,
+)
 from data.database import (
     DEFAULT_DB_PATH,
     SmartRideDatabase,
     normalize_cnic,
     normalize_phone,
-    normalize_plate,
 )
 from data.demo_data import DEMO_PASSWORD, DEMO_PEOPLE
 from ds.hashMap import HashMap
@@ -58,17 +65,27 @@ class SmartRideService:
     # --- users ---
 
     def register_user(self, cnic: str, name: str, phone: str) -> User:
+        form = check_all({
+            "name": lambda: clean_name(name),
+            "cnic": lambda: normalize_cnic(cnic),
+            "phone": lambda: normalize_phone(phone),
+        })
         with self.db.transaction():
-            user_id = self.db.register_user(cnic, name, phone)
-            return self.users.register_user(
-                normalize_cnic(cnic), name.strip(), normalize_phone(phone), user_id=user_id)
+            user_id = self.db.register_user(form["cnic"], form["name"], form["phone"])
+            return self.users.register_user(form["cnic"], form["name"], form["phone"], user_id=user_id)
 
     def register_driver(self, user_id: int, license_no: str, vehicle: str, license_plate: str, capacity: int) -> User:
         user = self._require_user(user_id)
+        form = check_all({
+            "license_no": lambda: clean_license_no(license_no),
+            "vehicle": lambda: clean_vehicle(vehicle),
+            "license_plate": lambda: clean_license_plate(license_plate),
+            "capacity": lambda: clean_capacity(capacity, vehicle),
+        })
         with self.db.transaction():
-            self.db.register_driver(user_id, license_no, vehicle, license_plate, capacity)
+            self.db.register_driver(user_id, **form)
             self.users.register_driver(
-                user_id, license_no.strip(), vehicle.strip(), normalize_plate(license_plate), capacity)
+                user_id, form["license_no"], form["vehicle"], form["license_plate"], form["capacity"])
         return user
 
     # --- rides ---
@@ -183,6 +200,8 @@ class SmartRideService:
             for group, ride in matches:
                 for request in group:
                     self._save_matched_request(request)
+            for request in self.rides.matchWaitingRiders():  # NEW: whoever the groups left out
+                self._save_matched_request(request)
         return matches
 
     # --- helpers for requests ---
@@ -209,10 +228,15 @@ class SmartRideService:
     # --- login ---
 
     def sign_up(self, cnic: str, name: str, phone: str, password: str) -> User:
-        password_hash = hash_password(password)  # checks the length first
+        form = check_all({
+            "name": lambda: clean_name(name),
+            "cnic": lambda: normalize_cnic(cnic),
+            "phone": lambda: normalize_phone(phone),
+            "password": lambda: hash_password(password),  # checks the length first
+        })
         with self.db.transaction():
             user = self.register_user(cnic, name, phone)
-            self.db.save_password(user.user_id, password_hash)
+            self.db.save_password(user.user_id, form["password"])
         return user
 
     # returns a random token. The browser sends it with every request to show who it is.
@@ -256,8 +280,10 @@ class SmartRideService:
     # join_queue + the one-trip rule
     def wait_for_ride(self, rider_id: int, pickup: str, dropoff: str, seats: int = 1) -> RideRequest:
         self._require_free(rider_id)
-        return self.join_queue(rider_id, pickup, dropoff, seats)
-
+        request = self.join_queue(rider_id, pickup, dropoff, seats)
+        self.match_groups()  # a ride may have been posted a moment ago
+        return request
+    
     # --- what the app shows right now (it asks for this every few seconds) ---
 
     def get_status(self, user_id: int) -> dict:
@@ -338,15 +364,60 @@ class SmartRideService:
 
     # --- demo ---
 
-    # There is no GPS, so the car on the map is simulated: 3 seconds for every km.
-    # Everyone on the ride gets the same start time, so they all see the car in the same place.
-    def _drive(self, ride: Ride) -> dict | None:
-        if ride.status != "IN_PROGRESS" or ride.total_dist_km is None:
-            return None
-        if self.drive_starts.search(ride.ride_id) is None:
-            self.drive_starts.insert(ride.ride_id, time.time())
-        return {"started": self.drive_starts.search(ride.ride_id), "seconds": ride.total_dist_km * 3}
+    # There is no GPS, so the car is simulated. The timeline says when it reaches and
+    # leaves every stop. It is made once, when the ride starts, so all phones agree.
+    SECONDS_PER_KM = 2
+    SECONDS_AT_STOP = 5  # the car waits this long where someone gets in or out
 
+    def _drive(self, ride: Ride) -> dict | None:
+        if ride.status != "IN_PROGRESS":
+            return None
+        drive = self.drive_starts.search(ride.ride_id)
+        if drive is None:
+            drive = {"started": time.time(), "timeline": self._make_timeline(ride)}
+            self.drive_starts.insert(ride.ride_id, drive)
+        return drive
+
+    def _make_timeline(self, ride: Ride) -> list[dict]:
+        busy_stops = {p.pickup for p in ride.passengers} | {p.dropoff for p in ride.passengers}
+        timeline = []
+        clock = 0.0
+        previous = None
+        for stop in ride.route:
+            name = stop["name"]
+            if previous is not None:
+                clock += (self.map.get_route(previous, name)[0] or 0) * self.SECONDS_PER_KM
+            arrive = clock
+            if name in busy_stops:
+                clock += self.SECONDS_AT_STOP
+            timeline.append({"name": name, "arrive": arrive, "leave": clock})
+            previous = name
+        return timeline
+
+    def _is_picked_up(self, ride: Ride, request_id: int) -> bool:
+        drive = self._drive(ride)
+        if drive is None:
+            return False
+        seconds = time.time() - drive["started"]
+        pickup = next((p.pickup for p in ride.passengers if p.request_id == request_id), None)
+        return any(stop["name"] == pickup and seconds >= stop["leave"] for stop in drive["timeline"])
+
+    # cancel_request + the pickup rule: a rider can cancel until the car leaves their pickup
+    def cancel_trip(self, ride_id: int, request_id: int) -> None:
+        if self._is_picked_up(self._require_ride(ride_id), request_id):
+            raise ValueError("You can't cancel after you've been picked up.")
+        self.cancel_request(ride_id, request_id)
+        self.match_groups()  # the free seat may suit someone who is waiting
+
+    # complete_ride + the arrival rule: a driver can't stop halfway with people in the car
+    def end_ride(self, ride_id: int) -> Ride:
+        ride = self._require_ride(ride_id)
+        drive = self._drive(ride)
+        if drive is not None and ride.passengers:
+            if time.time() - drive["started"] < drive["timeline"][-1]["arrive"]:
+                raise ValueError("You can end the ride when you reach the last stop.")
+        return self.complete_ride(ride_id)
+    
     # the demo people that exist in this database, for the one-tap login
     def get_demo_accounts(self) -> list[dict]:
         accounts = []

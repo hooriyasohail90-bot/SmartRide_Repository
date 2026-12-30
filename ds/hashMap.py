@@ -7,6 +7,7 @@ class HashMap:
         self.size = size
         self.hashTable: list[tuple[Any, Any] | int | None] = [None] * size
         self.slots = 0
+        self.used = 0 
 
     def hashFunction(self, key):
         return hash(key) % self.size
@@ -28,21 +29,25 @@ class HashMap:
         else:
             return None
 
+        # average O(1): the load factor uses the count, so the table is never scanned to count items
     def insert(self, key, value):
+        """ 
+        first code tracked only sctive slots with data and did not account for indices with -1s
+        so whe the table was filled load factor would still be less. used variable stores actual used slots to trigger rehashing when it is 
+        actually appropriate. 
+        """
         if self.search(key) is None:
-            load = self.loadFactor(self.slots)
-            if load >= 0.7:
+            if self.loadFactor(self.used) >= 0.7:
                 self.rehashTable()
 
             index = self.hashFunction(key)
-            if self.hashTable[index] is None or self.hashTable[index] == -1:
+            if self.hashTable[index] is not None and self.hashTable[index] != -1:
+                index = self.linearProbing(key)
+            if index is not None:
+                if self.hashTable[index] is None:
+                    self.used += 1  # a deleted (-1) place was already counted
                 self.hashTable[index] = (key, value)
                 self.slots += 1
-            else:
-                index = self.linearProbing(key)
-                if index is not None:
-                    self.hashTable[index] = (key, value)
-                    self.slots += 1
 
     def search(self, key):
         index = self.hashFunction(key)
@@ -69,21 +74,14 @@ class HashMap:
             i += 1
         return False
 
+        # O(n), but it runs so rarely that insert stays O(1) on average
     def rehashTable(self):
-        self.slots = 0
         oldHashTable = self.hashTable
-        self.size *= 2
+        if self.loadFactor(self.slots) >= 0.35:
+            self.size *= 2  # really full. Otherwise only the deleted places are cleaned out
         self.hashTable = [None] * self.size
+        self.slots = 0
+        self.used = 0
         for slot in oldHashTable:
-            if slot is not None and slot != -1:
-                if isinstance(slot, tuple):  # was giving type error hence needed to be added
-                    key, value = slot
-                index = self.hashFunction(key)
-                if self.hashTable[index] is None or self.hashTable[index] == -1:
-                    self.hashTable[index] = (key, value)
-                    self.slots += 1
-                else:
-                    index = self.linearProbing(key)
-                    if index is not None:
-                        self.hashTable[index] = (key, value)
-                        self.slots += 1
+            if isinstance(slot, tuple):
+                self.insert(slot[0], slot[1])

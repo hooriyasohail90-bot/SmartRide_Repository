@@ -147,12 +147,12 @@ def create_app(db_path=DEFAULT_DB_PATH) -> FastAPI:
 
     @app.post("/rides/{ride_id}/start")
     async def start_ride(ride_id: int, user: LoggedIn):
-        return service().end_ride(my_ride(ride_id, user)).to_dict()
+        return service().start_ride(my_ride(ride_id, user)).to_dict()
 
     @app.post("/rides/{ride_id}/complete")
     async def complete_ride(ride_id: int, user: LoggedIn):
-        return service().complete_ride(my_ride(ride_id, user)).to_dict()
-
+        return service().end_ride(my_ride(ride_id, user)).to_dict()
+    
     # --- requests ---
 
     @app.post("/rides/{ride_id}/requests", status_code=201)

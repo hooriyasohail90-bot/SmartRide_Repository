@@ -43,7 +43,9 @@ async function api(method, path, body) {
     const detail = Array.isArray(data.detail)
       ? data.detail.map((d) => `${d.loc.at(-1)}: ${d.msg}`).join(". ")
       : data.detail;
-    throw new Error(detail || "Something went wrong.");
+    const error = new Error(detail || "Something went wrong.");
+    error.fields = data.errors ?? {};
+    throw error;
   }
   return data;
 }
@@ -286,7 +288,7 @@ function show() {
   if (screen === "login") drawRoute(null);
   if (screen === "home") showHome();
   if (screen === "requests") showRequests();
-  if (screen === "driver") showDriver();
+  if (screen === "driver") run(null, showDriver);
   if (screen === "rides") showRides();
   if (screen === "trips") run(null, showTrips);
   if (screen === "find") showPlaces();
@@ -461,14 +463,34 @@ function showRides() {
 
 // ---------- driver profile and trips ----------
 
-function showDriver() {
+let cars = null;
+async function showDriver() {
   $("driver-form").hidden = Boolean(me.driver);
   $("driver-card").innerHTML = me.driver ? `
     <div class="card">
       ${driverLine({ driver_name: me.name, ...me.driver })}
       <p>${seatText(me.driver.capacity)} for passengers</p>
     </div>` : "";
+  if (me.driver || cars) return;
+  cars = await api("GET", "/cars");
+  $("car-make").innerHTML = '<option value="">Choose</option>' + Object.keys(cars).map((make) => `<option>${safe(make)}</option>`).join("");
+  showModels();
 }
+
+function showModels() {
+  const make = $("car-make").value;
+  $("car-model").disabled = !make;
+  $("car-model").innerHTML = '<option value="">Choose</option>' + Object.keys(cars[make] ?? {})
+    .map((model) => `<option value="${safe(`${make} ${model}`)}">${safe(model)}</option>`).join("");
+}
+$("car-make").addEventListener("change", showModels);
+$("car-model").addEventListener("change", () => {
+  const make = $("car-make").value;
+  const seats = cars[make]?.[$("car-model").value.slice(make.length + 1)];
+  if (!seats) return;
+  $("car-seats").dataset.max = seats;
+  setStepper($("car-seats"), seats);
+});
 
 function rideLabel(rideStatus, seatsLeft) {
   if (rideStatus === "OPEN") return ["Open", "good"];
@@ -697,8 +719,34 @@ document.addEventListener("keydown", (event) => {
 function onSubmit(id, action) {
   $(id).addEventListener("submit", (event) => {
     event.preventDefault();
-    run(event.submitter, () => action(event.target));
+    showFieldErrors(event.target, {});
+    $("message").hidden = true;
+    run(event.submitter, async () => {
+      try {
+        await action(event.target);
+      } catch (error) {
+        if (!showFieldErrors(event.target, error.fields ?? {})) throw error;
+      }
+    });
   });
+  $(id).addEventListener("input", (event) => clearFieldError(event.target));
+}
+
+function clearFieldError(field) {
+  field.removeAttribute("aria-invalid");
+  field.closest("label")?.querySelector(".field-error")?.remove();
+}
+
+function showFieldErrors(form, errors) {
+  form.querySelectorAll("[name]").forEach(clearFieldError);
+  const wrong = Object.keys(errors).filter((name) => form.elements[name]);
+  wrong.forEach((name) => {
+    const field = form.elements[name];
+    field.setAttribute("aria-invalid", "true");
+    field.closest("label").insertAdjacentHTML("beforeend", `<span class="field-error" role="alert">${safe(errors[name])}</span>`);
+  });
+  if (wrong.length) form.querySelector("[aria-invalid]").focus();
+  return wrong.length > 0;
 }
 
 async function enterApp(login, screen) {
@@ -712,7 +760,8 @@ function leaveApp() {
   setToken(null);
   me = status = found = finished = preview = null;
   setStartPlaces();
-  document.querySelectorAll("form").forEach((form) => form.reset());
+  document.querySelectorAll("form").forEach((form) => { form.reset(); showFieldErrors(form, {}); });
+  if (cars) showModels();
   go("login");
   run(null, loadDemoAccounts);
 }
@@ -758,8 +807,9 @@ onSubmit("signup-form", async (form) => {
 });
 
 onSubmit("driver-form", async (form) => {
-  me = await api("POST", "/me/driver-profile", { ...formData(form), capacity: stepperValue(form) });
+  me = await api("POST", "/me/driver-profile", { ...formData(form), vehicle: $("car-model").value, capacity: stepperValue(form) });
   form.reset();
+  showModels();
   go("home");
   showMessage("Saved. You can make rides now.");
 });

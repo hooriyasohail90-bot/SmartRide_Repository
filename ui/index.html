@@ -35,7 +35,7 @@
 
   <section class="screen" id="screen-signup" hidden>
     <header><button type="button" class="round" data-go="login" aria-label="Back"></button><h2>Create an account</h2></header>
-    <form id="signup-form">
+    <form id="signup-form" novalidate>
       <label>Full name <input name="name" required minlength="2" maxlength="100" autocomplete="name"></label>
       <label>CNIC <input name="cnic" class="cnic" required placeholder="35202-1234567-1" inputmode="numeric" autocomplete="username"></label>
       <label>Mobile number <input name="phone" type="tel" required placeholder="0300 1234567" autocomplete="tel"></label>
@@ -48,12 +48,15 @@
   <section class="screen" id="screen-driver" hidden>
     <header><button type="button" class="round" data-go="home" aria-label="Back"></button><h2>Driver profile</h2></header>
     <div id="driver-card"></div>
-    <form id="driver-form">
+    <form id="driver-form" novalidate>
       <p>Add your car to offer rides. Riders see the car and plate, not your license number.</p>
-      <label>License number <input name="license_no" required minlength="4" maxlength="30" autocomplete="off"></label>
-      <label>Car <input name="vehicle" required minlength="2" maxlength="80" placeholder="Toyota Corolla" autocomplete="off"></label>
-      <label>Number plate <input name="license_plate" required minlength="3" maxlength="20" placeholder="LEA-1234" autocomplete="off"></label>
-      <div class="field"><span>Passenger seats</span><div class="stepper" data-value="4" data-max="20"></div></div>
+      <label>License number <input name="license_no" required maxlength="30" placeholder="LHR-12345" autocomplete="off"></label>
+      <div class="pair">
+        <label>Car make <select name="make" id="car-make"></select></label>
+        <label>Model <select name="vehicle" id="car-model"></select></label>
+      </div>
+      <label>Number plate <input name="license_plate" required maxlength="20" placeholder="LEA-1234" autocomplete="off"></label>
+      <div class="field"><span>Passenger seats</span><div class="stepper" data-value="4" data-max="4" id="car-seats"></div></div>
       <button class="main">Save</button>
       <button type="button" class="quiet" data-go="home" id="skip-driver">Skip, I only need rides</button>
     </form>

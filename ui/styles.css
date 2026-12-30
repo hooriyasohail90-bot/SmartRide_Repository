@@ -53,6 +53,12 @@ form { display: flex; flex-direction: column; gap: 14px; }
 label { display: grid; gap: 6px; font-size: 14px; font-weight: 600; }
 input { font: inherit; font-size: 16px; font-weight: 400; color: inherit; width: 100%; min-height: 52px; border: 1.5px solid transparent; border-radius: 14px; background: var(--soft); padding: 10px 14px; }
 input:focus { outline: 0; border-color: var(--ink); background: #fff; }
+select { font: inherit; font-size: 16px; font-weight: 400; color: inherit; width: 100%; min-width: 0; min-height: 52px; border: 1.5px solid transparent; border-radius: 14px; background: var(--soft); padding: 10px 12px; }
+select:focus { outline: 0; border-color: var(--ink); }
+select:disabled { opacity: .5; }
+[aria-invalid] { border-color: var(--red) !important; background: #fdf1f0; }
+.field-error { color: var(--red); font-weight: 500; }
+.pair > label { min-width: 0; align-content: start; }
 input::placeholder { color: #6f7569; }
 .field { display: flex; align-items: center; justify-content: space-between; font-weight: 600; padding: 4px 0; }
 .stepper { display: flex; align-items: center; gap: 6px; }

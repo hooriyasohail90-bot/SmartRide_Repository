@@ -15,9 +15,9 @@ END = "Kalma Chowk"
 def service(tmp_path):
     service = SmartRideService(tmp_path / "test.db")
     for i in range(6):
-        service.register_user(f"35202-000000{i}-1", f"User {i}", f"0300000000{i}")
-    service.register_driver(1, "LIC-1", "Corolla", "lea-1", 4)
-    service.register_driver(2, "LIC-2", "City", "lea-2", 4)
+        service.register_user(f"35202-000000{i}-1", f"User {"ABCDEF"[i]}", f"0300000000{i}")
+    service.register_driver(1, "LHR-1001", "Toyota Corolla", "lea-1001", 4)
+    service.register_driver(2, "LHR-1002", "Honda City", "lea-1002", 4)
     yield service
     service.close()
 

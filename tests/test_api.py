@@ -20,7 +20,7 @@ def join(client, number, name, driver=False):
     token = client.post("/signup", json=body).json()["token"]
     headers = {"Authorization": f"Bearer {token}"}
     if driver:
-        car = {"license_no": f"LIC-{number}", "vehicle": "Corolla", "license_plate": f"LEA-{number}", "capacity": 4}
+        car = {"license_no": f"LHR-100{number}", "vehicle": "Toyota Corolla", "license_plate": f"LEA-100{number}", "capacity": 4}
         assert client.post("/me/driver-profile", json=car, headers=headers).status_code == 201
     return headers
 
@@ -50,7 +50,7 @@ def test_errors_are_readable(client):
     headers = join(client, 1, "First")
     same = client.post("/signup", json={
         "cnic": "35202-0000001-1", "name": "Copy", "phone": "03001111111", "password": PASSWORD})
-    assert (same.status_code, same.json()["detail"]) == (409, "This CNIC is already registered.")
+    assert (same.status_code, same.json()["detail"]) == (409, "This CNIC already has an account. Log in instead.")
     assert client.post("/rides/99/start", headers=headers).status_code == 404
 
 
@@ -107,6 +107,44 @@ def test_two_people_can_share_a_phone_number(client):
 
 
 def test_three_logins_at_the_same_time(client):
-    people = [join(client, i, f"Person {i}") for i in (1, 2, 3)]
+    people = [join(client, i, name) for i, name in enumerate(("Ali", "Sara", "Omar"), start=1)]
     names = [client.get("/me", headers=headers).json()["name"] for headers in people]
-    assert names == ["Person 1", "Person 2", "Person 3"]
+    assert names == ["Ali", "Sara", "Omar"]
+
+
+def test_signup_shows_every_wrong_field(client):
+    bad = client.post("/signup", json={"name": "Ali 123", "cnic": "352", "phone": "12345", "password": "short"})
+    assert bad.status_code == 400
+    assert set(bad.json()["errors"]) == {"name", "cnic", "phone", "password"}
+
+
+def test_one_cnic_is_one_account(client):
+    join(client, 1, "First", driver=True)
+    again = client.post("/signup", json={
+        "name": "Other", "cnic": "3520200000011", "phone": "03009999999", "password": PASSWORD})
+    assert again.status_code == 409 and "cnic" in again.json()["errors"]
+
+
+@pytest.mark.parametrize("field, value", [
+    ("license_no", "12345"), ("license_no", "LHR-1"), ("license_no", ""),
+    ("license_plate", "1234"), ("license_plate", "LEA-1"), ("license_plate", "LEAX-1234"), ("license_plate", "LEA-12345"),
+    ("vehicle", "Flying Carpet"), ("vehicle", "Toyota"), ("capacity", 5),
+])
+def test_driver_form_rejects_bad_values(client, field, value):
+    rider = join(client, 1, "Rider")
+    car = {"license_no": "LHR-5555", "vehicle": "Toyota Corolla", "license_plate": "LEA-5555", "capacity": 4}
+    bad = client.post("/me/driver-profile", json={**car, field: value}, headers=rider)
+    assert bad.status_code == 400 and set(bad.json()["errors"]) == {field}
+    assert client.get("/me", headers=rider).json()["driver"] is None
+    assert client.post("/me/driver-profile", json=car, headers=rider).status_code == 201
+
+
+def test_license_and_plate_belong_to_one_driver(client):
+    join(client, 1, "Driver", driver=True)
+    other = join(client, 2, "Other")
+    car = {"license_no": "LHR-7777", "vehicle": "Honda City", "license_plate": "LEA-7777", "capacity": 4}
+    plate = client.post("/me/driver-profile", json={**car, "license_plate": "lea 1001"}, headers=other)
+    license = client.post("/me/driver-profile", json={**car, "license_no": "lhr-1001"}, headers=other)
+    assert plate.status_code == license.status_code == 409
+    assert set(plate.json()["errors"]) == {"license_plate"}
+    assert set(license.json()["errors"]) == {"license_no"}

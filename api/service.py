@@ -6,12 +6,19 @@ from core.map import Map
 from core.models import DriverProfile, Ride, RideRequest, User
 from core.ride_manager import RideManager
 from core.user_manager import UserManager
+from core.validation import (
+    check_all,
+    clean_capacity,
+    clean_license_no,
+    clean_license_plate,
+    clean_name,
+    clean_vehicle,
+)
 from data.database import (
     DEFAULT_DB_PATH,
     SmartRideDatabase,
     normalize_cnic,
     normalize_phone,
-    normalize_plate,
 )
 from data.demo_data import DEMO_PASSWORD, DEMO_PEOPLE
 from ds.hashMap import HashMap
@@ -58,17 +65,27 @@ class SmartRideService:
     # --- users ---
 
     def register_user(self, cnic: str, name: str, phone: str) -> User:
+        form = check_all({
+            "name": lambda: clean_name(name),
+            "cnic": lambda: normalize_cnic(cnic),
+            "phone": lambda: normalize_phone(phone),
+        })
         with self.db.transaction():
-            user_id = self.db.register_user(cnic, name, phone)
-            return self.users.register_user(
-                normalize_cnic(cnic), name.strip(), normalize_phone(phone), user_id=user_id)
+            user_id = self.db.register_user(form["cnic"], form["name"], form["phone"])
+            return self.users.register_user(form["cnic"], form["name"], form["phone"], user_id=user_id)
 
     def register_driver(self, user_id: int, license_no: str, vehicle: str, license_plate: str, capacity: int) -> User:
         user = self._require_user(user_id)
+        form = check_all({
+            "license_no": lambda: clean_license_no(license_no),
+            "vehicle": lambda: clean_vehicle(vehicle),
+            "license_plate": lambda: clean_license_plate(license_plate),
+            "capacity": lambda: clean_capacity(capacity, vehicle),
+        })
         with self.db.transaction():
-            self.db.register_driver(user_id, license_no, vehicle, license_plate, capacity)
+            self.db.register_driver(user_id, **form)
             self.users.register_driver(
-                user_id, license_no.strip(), vehicle.strip(), normalize_plate(license_plate), capacity)
+                user_id, form["license_no"], form["vehicle"], form["license_plate"], form["capacity"])
         return user
 
     # --- rides ---
@@ -211,10 +228,15 @@ class SmartRideService:
     # --- login ---
 
     def sign_up(self, cnic: str, name: str, phone: str, password: str) -> User:
-        password_hash = hash_password(password)  # checks the length first
+        form = check_all({
+            "name": lambda: clean_name(name),
+            "cnic": lambda: normalize_cnic(cnic),
+            "phone": lambda: normalize_phone(phone),
+            "password": lambda: hash_password(password),  # checks the length first
+        })
         with self.db.transaction():
             user = self.register_user(cnic, name, phone)
-            self.db.save_password(user.user_id, password_hash)
+            self.db.save_password(user.user_id, form["password"])
         return user
 
     # returns a random token. The browser sends it with every request to show who it is.

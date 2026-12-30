@@ -11,6 +11,8 @@ from pydantic import BaseModel, Field
 from api.auth import LoggedIn, get_token, require_driver_of, require_own_request
 from api.service import SmartRideService
 from core.models import DriverProfile, User
+from core.validation import InvalidForm
+from data.car_data import CARS
 from data.database import DEFAULT_DB_PATH
 from data.map_data import EDGES, PLACE_TYPES
 
@@ -18,10 +20,10 @@ UI_FOLDER = Path(__file__).resolve().parent.parent / "ui"
 
 # The database reports broken UNIQUE rules by column name, so turn those into plain messages.
 FRIENDLY_ERRORS = {
-    "users.cnic": "This CNIC is already registered.",
+    "users.cnic": "This CNIC already has an account. Log in instead.",
     "driver_profiles.user_id": "You are already registered as a driver.",
     "driver_profiles.license_no": "This license number is already registered.",
-    "driver_profiles.license_plate": "This license plate is already registered.",
+    "driver_profiles.license_plate": "This number plate is already registered.",
     "ride_requests.ride_id": "You already have a request on this ride.",
     "CHECK constraint failed": "One of the values is not valid. Please check the form.",
 }
@@ -97,16 +99,19 @@ def create_app(db_path=DEFAULT_DB_PATH) -> FastAPI:
     @app.exception_handler(ValueError)
     async def value_error(request: Request, error: ValueError):
         status = 404 if str(error).endswith("not found.") else 400
-        return JSONResponse({"detail": str(error)}, status_code=status)
+        errors = error.errors if isinstance(error, InvalidForm) else {}
+        return JSONResponse({"detail": str(error), "errors": errors}, status_code=status)
 
     @app.exception_handler(sqlite3.IntegrityError)
     async def integrity_error(request: Request, error: sqlite3.IntegrityError):
         message = str(error)
+        errors = {}
         for key, friendly in FRIENDLY_ERRORS.items():
             if key in message:
                 message = friendly
+                errors = {key.split(".")[-1]: friendly}
                 break
-        return JSONResponse({"detail": message}, status_code=409)
+        return JSONResponse({"detail": message, "errors": errors}, status_code=409)
 
     # The routes are "async def" so they run one at a time and never
     # change the data structures at the same moment.
@@ -222,6 +227,10 @@ def create_app(db_path=DEFAULT_DB_PATH) -> FastAPI:
     async def make_driver_profile(body: DriverIn, user: LoggedIn):
         return user_to_dict(service().register_driver(
             user.user_id, body.license_no, body.vehicle, body.license_plate, body.capacity))
+
+    @app.get("/cars")
+    async def cars(user: LoggedIn):
+        return CARS
 
     @app.get("/me/status")
     async def my_status(user: LoggedIn):
